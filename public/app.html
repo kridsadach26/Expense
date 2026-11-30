@@ -719,6 +719,7 @@
       <details id="tripOwnerOptions" class="trip-options">
         <summary>จัดการทริป</summary>
         <div class="project-toolbar">
+          <button class="btn btn-light" type="button" onclick="openTripNameEditor()">แก้ชื่อทริป</button>
           <button class="btn btn-light" onclick="openMemberManager()">จัดการสมาชิก</button>
           <button id="enableTripPlannerBtn" class="btn btn-light hidden" type="button" onclick="enableTravelPlanner()">เปิดกำหนดการ</button>
           <button id="closeProjectBtn" type="button" class="btn btn-dark">ปิดทริป</button>
@@ -1126,13 +1127,21 @@
     <p id="collectionSaveStatus" class="full muted" role="status"></p>
   </form>
 </dialog>
+<dialog id="tripNameDialog">
+  <div class="dialog-head"><strong>แก้ชื่อทริป</strong><button class="btn btn-light" type="button" onclick="closeDialogById('tripNameDialog')">ปิด</button></div>
+  <form id="tripNameForm" class="dialog-body">
+    <label class="full" for="editTripName">ชื่อทริป<input id="editTripName" maxlength="120" required></label>
+    <button class="btn btn-primary" type="submit">บันทึกชื่อทริป</button>
+  </form>
+</dialog>
+
 <dialog id="memberDialog">
   <div class="dialog-head"><strong>สมาชิกทริป</strong><button class="btn btn-light" onclick="memberDialog.close()">ปิด</button></div>
   <div class="dialog-body">
-    <div style="display:flex;gap:8px">
-      <input id="newMemberName" placeholder="ชื่อสมาชิกใหม่">
-      <button class="btn btn-primary" onclick="addProjectMember()">เพิ่ม</button>
-    </div>
+    <form id="addTripMemberForm">
+      <input id="newMemberName" aria-label="ชื่อสมาชิกใหม่" placeholder="ชื่อสมาชิกใหม่" maxlength="80" required>
+      <button class="btn btn-primary" type="submit">เพิ่มสมาชิก</button>
+    </form>
     <div id="memberManagerList" style="margin-top:14px"></div>
     <section class="trip-pair-settings">
       <h3>จ่ายร่วมกันเป็นคู่</h3>
@@ -1379,6 +1388,6 @@
 <dialog id="notificationCenterDialog"><div class="dialog-head"><strong>การแจ้งเตือน</strong><button class="btn btn-light" onclick="closeDialogById('notificationCenterDialog')">ปิด</button></div><div class="dialog-body"><div style="display:flex;justify-content:flex-end;margin-bottom:10px"><button class="btn btn-light" onclick="markAllNotificationsRead()">อ่านทั้งหมดแล้ว</button></div><div id="notificationCenterList"></div></div></dialog>
 <div id="toastStack" class="toast-stack"></div>
 
-<script src="/assets/harmony-app-v2.js?v=2.7.0" defer></script>
+<script src="/assets/harmony-app-v2.js?v=2.7.1" defer></script>
 </body>
 </html>

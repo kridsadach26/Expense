@@ -1624,7 +1624,30 @@ async function shareTripPlan(button){
   }
 }
 
+function openTripNameEditor(){
+  const project=projectById();
+  if(!project)return;
+  $('editTripName').value=project.name;
+  openDialogById('tripNameDialog');
+  $('editTripName').focus();
+}
+$('tripNameForm').addEventListener('submit',event=>{
+  event.preventDefault();
+  const project=projectById(), name=$('editTripName').value.trim();
+  if(!project||!name||name.length>120)return alert('กรุณากรอกชื่อทริปไม่เกิน 120 ตัวอักษร');
+  project.name=name;
+  saveProjects();
+  renderProjects();
+  renderProjectDetail();
+  closeDialogById('tripNameDialog');
+});
+$('addTripMemberForm').addEventListener('submit',event=>{
+  event.preventDefault();
+  addProjectMember();
+});
 function openMemberManager(){
+  if(!projectById())return;
+  $('newMemberName').value='';
   renderMemberManager();
   $('memberDialog').showModal();
 }
@@ -1637,19 +1660,20 @@ function renderMemberManager(){
   list.innerHTML=p.members.map(member=>{
     const used=memberHasFinancialHistory(p,member.id);
     const active=member.active!==false;
+    const keepHistory=used||memberHasPendingRequest(p,member.id)||Boolean(projectPaymentPair(p,member.id));
     return `<div class="list-row trip-member-row" data-member-id="${escapeHtml(member.id)}">
       <div><label>ชื่อสมาชิก<input data-member-name maxlength="80" value="${escapeHtml(member.name)}"></label><div class="muted">${active?'ใช้งานอยู่':'ไม่ใช้งาน'}${used?' · มีประวัติในทริป':''}</div></div>
       <div class="actions">
         <button type="button" class="btn btn-primary" data-name-save>บันทึกชื่อ</button>
         <button type="button" class="btn btn-light" data-member-toggle>${active?'ปิดใช้งาน':'เปิดใช้งาน'}</button>
-        <button type="button" class="btn btn-danger" data-member-delete>ลบ</button>
+        ${active||!keepHistory?`<button type="button" class="btn btn-danger" data-member-delete>${keepHistory?'นำออกจากทริป':'ลบ'}</button>`:''}
       </div></div>`;
   }).join('');
   list.querySelectorAll('[data-member-id]').forEach(row=>{
     const id=row.dataset.memberId,input=row.querySelector('[data-member-name]');
     row.querySelector('[data-name-save]').onclick=()=>renameProjectMember(id,input.value);
     row.querySelector('[data-member-toggle]').onclick=()=>toggleProjectMember(id);
-    row.querySelector('[data-member-delete]').onclick=()=>deleteProjectMember(id);
+    row.querySelector('[data-member-delete]')?.addEventListener('click',()=>deleteProjectMember(id));
   });
   const pairs=$('memberPairList');
   pairs.innerHTML=(p.paymentPairs||[]).map(([first,second])=>`
@@ -1693,7 +1717,7 @@ function removeProjectPaymentPair(id){
 }
 function addProjectMember(){
   const p=projectById(),name=$('newMemberName').value.trim();
-  if(!name)return;
+  if(!p||!name||name.length>80)return alert('กรุณากรอกชื่อสมาชิกไม่เกิน 80 ตัวอักษร');
   if(p.members.some(m=>m.name.toLowerCase()===name.toLowerCase()))return alert('มีชื่อนี้แล้ว');
   p.members.push({id:newId(),name,active:true});$('newMemberName').value='';saveProjects();renderMemberManager();renderProjectDetail();
 }
@@ -1707,17 +1731,25 @@ function memberHasFinancialHistory(p,memberId){
   );
   return approved||settled||travel||(p.fundCollections||[]).some(round=>round.holderId===memberId||round.targets.some(target=>target.id===memberId));
 }
+function memberHasPendingRequest(project,id){
+  return (project.pending||[]).some(item=>item.submitterId===id||item.payerId===id||item.toId===id||
+    item.participantIds?.includes(id)||item.allocations?.some(allocation=>allocation.id===id));
+}
 function deleteProjectMember(id){
-  const p=projectById();
-  if(projectPaymentPair(p,id))return alert('แยกคู่จ่ายร่วมก่อนลบสมาชิก');
-  if(memberHasFinancialHistory(p,id))return alert('ไม่สามารถลบสมาชิกนี้ได้ เนื่องจากมีประวัติค่าใช้จ่ายหรือยอดชำระในโปรเจกต์');
-  const hasPending=(p.pending||[]).some(e=>e.submitterId===id||e.payerId===id||e.toId===id||(e.participantIds||[]).includes(id));
-  if(hasPending && !confirm('สมาชิกนี้มีรายการรอตรวจสอบ ต้องการลบสมาชิกและยกเลิกรายการรอทั้งหมดหรือไม่?'))return;
-  p.pending=(p.pending||[]).filter(e=>e.submitterId!==id&&e.payerId!==id&&e.toId!==id&&!(e.participantIds||[]).includes(id));
-  p.members=p.members.filter(m=>m.id!==id);saveProjects();renderMemberManager();renderProjectDetail();
+  const p=projectById(),member=p?.members.find(item=>item.id===id);
+  if(!member)return;
+  const keepHistory=memberHasFinancialHistory(p,id)||memberHasPendingRequest(p,id)||Boolean(projectPaymentPair(p,id));
+  const name=member.name;
+  if(!confirm(keepHistory?`นำ ${name} ออกจากรายชื่อที่ใช้งาน และเก็บประวัติเดิมไว้หรือไม่?`:`ลบ ${name} ออกจากทริปหรือไม่?`))return;
+  if(keepHistory)member.active=false;
+  else p.members=p.members.filter(item=>item.id!==id);
+  saveProjects();renderMemberManager();renderProjectDetail();
 }
 function toggleProjectMember(id){
-  const p=projectById(),m=p.members.find(x=>x.id===id);m.active=!m.active;saveProjects();renderMemberManager();renderProjectDetail();
+  const p=projectById(),member=p?.members.find(item=>item.id===id);
+  if(!member)return;
+  member.active=member.active===false;
+  saveProjects();renderMemberManager();renderProjectDetail();
 }
 
 function openProjectExpense(){
