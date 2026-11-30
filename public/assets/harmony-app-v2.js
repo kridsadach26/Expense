@@ -1519,7 +1519,7 @@ function renderTripPlanner(){
   $('tripBudgetByCategory').innerHTML=categoryTotals.length?categoryTotals.map(x=>`<div class="travel-budget-row"><div class="travel-budget-head"><span>${x.label}</span><strong>${projectCurrency(p,x.total)}</strong></div><div class="travel-budget-bar"><div style="width:${Math.min(100,x.total/max*100)}%"></div></div></div>`).join(''):'<div class="travel-empty">ยังไม่มีประมาณการ</div>';
   const budget=t.targetBudget||0;const remaining=budget-(estimated+emergency);$('tripImportantInfo').innerHTML=`<div class="travel-overview">${t.transportRef?`<span>✈️ ${escapeHtml(t.transportRef)}</span>`:''}${t.accommodation?`<span>🏨 ${escapeHtml(t.accommodation)}</span>`:''}${budget?`<span>🎯 งบ ${projectCurrency(p,budget)}</span><span class="${remaining>=0?'income':'expense'}">${remaining>=0?'เหลือ':'เกิน'} ${projectCurrency(p,Math.abs(remaining))}</span>`:''}<span>🧰 สำรอง ${Number(t.emergencyPercent||0)}%</span></div>${t.importantNote?`<div class="muted" style="white-space:pre-wrap">${escapeHtml(t.importantNote)}</div>`:'<div class="muted">ยังไม่มีข้อมูลสำคัญ</div>'}`;
 }
-const tripCollectionsModule=()=>import('/assets/trip-collections.mjs?v=2.7.0');
+const tripCollectionsModule=()=>import('/assets/trip-collections.mjs?v=2.7.3');
 function previewSharedTrip(){
   const link=$('projectShareLink').value;
   if(!link)return alert('กดสร้างลิงก์ก่อนเปิดหน้าแบบเพื่อน');
@@ -1566,6 +1566,33 @@ $('tripCollectionForm').addEventListener('submit',async event=>{
   }catch(error){status.textContent=error.message}
   finally{button.disabled=false}
 });
+async function updateTripCollection(roundId,targetId,action,value){
+  const p=projectById();
+  if(!p||p.owner!==activeUser||p.status==='cancelled')return;
+  const {collectionEditsPreservePayments}=await tripCollectionsModule();
+  if(projectById()!==p||cloudDirty||cloudSaving||cloudVersion===null)return alert('รอให้ Cloud พร้อมแล้วลองอีกครั้ง');
+  const previous=p.fundCollections||[];
+  const round=previous.find(item=>item.id===roundId);
+  if(!round)return;
+  const target=round.targets.find(item=>item.id===targetId);
+  if(action!=='delete-round'&&!target)return;
+  const cents=Math.round(Number(value)*100);
+  if(action==='amount'&&(!Number.isSafeInteger(cents)||cents<1||cents>100000000))return alert('กรอกยอดตั้งแต่ 0.01 ถึง 1,000,000');
+  if(action==='remove'&&round.targets.length===1)return alert('หากต้องการนำคนสุดท้ายออก ให้ใช้ปุ่มลบรอบ');
+  const next=action==='delete-round'?previous.filter(item=>item!==round):previous.map(item=>item!==round?item:{
+    ...round,
+    targets:action==='remove'?round.targets.filter(item=>item!==target):round.targets.map(item=>item===target?{...item,cents}:item)
+  });
+  if(!collectionEditsPreservePayments(p,next))return alert('รายการที่ชำระแล้วหรือรอตรวจสลิปยังแก้ยอดหรือลบไม่ได้');
+  if(action!=='amount'&&!confirm(action==='delete-round'?'ลบรอบเก็บเงินนี้หรือไม่?':'นำสมาชิกออกจากรอบเก็บเงินนี้หรือไม่?'))return;
+  p.fundCollections=next;
+  if(!await saveCloudState()){
+    p.fundCollections=previous;
+    alert('บันทึกไม่สำเร็จ กรุณาโหลดข้อมูลล่าสุดแล้วลองใหม่');
+    await refreshProjectInbox();
+  }else showToast('บันทึกรอบเก็บเงินแล้ว');
+  if(projectById()===p)renderTripCollections();
+}
 async function renderTripCollections(){
   const p=projectById();if(!p)return;
   const {collectionStatus}=await tripCollectionsModule();
@@ -1574,10 +1601,20 @@ async function renderTripCollections(){
   const list=$('tripCollectionList');
   list.innerHTML=(p.fundCollections||[]).map(round=>{
     const status=collectionStatus(p,round);
+    const canManage=p.owner===activeUser&&p.status!=='cancelled';
+    const canDelete=canManage&&!status.some(x=>x.paid||x.pending);
     return `<section class="card trip-fold"><div class="section-title"><div><h3>${escapeHtml(round.name)}</h3><p class="muted">${round.closed?'ปิดรับแล้ว':'เปิดรับ'}${round.dueDate?' · ครบกำหนด '+escapeHtml(round.dueDate):''}</p></div>
-      ${p.owner===activeUser&&!round.closed?`<button type="button" class="btn btn-light" data-collection-close="${escapeHtml(round.id)}">ปิดรับ</button>`:''}</div>
-      ${status.map(x=>`<div class="list-row"><strong>${escapeHtml(tripMemberName(p,x.id))}</strong><span>รับแล้ว ${projectCurrency(p,x.paid/100)} / ${projectCurrency(p,x.cents/100)}${x.pending?` · รอตรวจ ${projectCurrency(p,x.pending/100)}`:''}</span></div>`).join('')}</section>`;
+      <div class="actions">${canDelete?`<button type="button" class="btn btn-danger" data-collection-round="${escapeHtml(round.id)}" data-collection-action="delete-round">ลบรอบ</button>`:''}
+      ${canManage&&!round.closed?`<button type="button" class="btn btn-light" data-collection-close="${escapeHtml(round.id)}">ปิดรับ</button>`:''}</div></div>
+      ${status.map(x=>`<div class="list-row collection-target-row"><div><strong>${escapeHtml(tripMemberName(p,x.id))}</strong><div>รับแล้ว ${projectCurrency(p,x.paid/100)} / ${projectCurrency(p,x.cents/100)}${x.pending?` · รอตรวจ ${projectCurrency(p,x.pending/100)}`:''}</div></div>
+      ${canManage&&!x.paid&&!x.pending?`<div class="actions"><input class="collection-target-amount" aria-label="ยอดเรียกเก็บของ ${escapeHtml(tripMemberName(p,x.id))}" type="number" min="0.01" max="1000000" step="0.01" value="${x.cents/100}">
+      <button type="button" class="btn btn-light" data-collection-round="${escapeHtml(round.id)}" data-collection-target="${escapeHtml(x.id)}" data-collection-action="amount">บันทึกยอด</button>
+      <button type="button" class="btn btn-danger" data-collection-round="${escapeHtml(round.id)}" data-collection-target="${escapeHtml(x.id)}" data-collection-action="remove">นำออก</button></div>`:''}</div>`).join('')}</section>`;
   }).join('')||'<div class="card muted">ยังไม่มีรอบเก็บเงินกองกลาง</div>';
+  list.querySelectorAll('[data-collection-action]').forEach(button=>{
+    button.onclick=()=>updateTripCollection(button.dataset.collectionRound,button.dataset.collectionTarget,
+      button.dataset.collectionAction,button.parentElement.querySelector('input')?.value);
+  });
   list.querySelectorAll('[data-collection-close]').forEach(button=>{button.onclick=async()=>{
     const round=p.fundCollections.find(item=>item.id===button.dataset.collectionClose);
     if(!round||cloudDirty||cloudSaving||cloudVersion===null)return alert('รอให้ Cloud พร้อมแล้วลองอีกครั้ง');

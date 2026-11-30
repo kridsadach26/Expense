@@ -1,3 +1,4 @@
+import { collectionEditsPreservePayments } from '@/public/assets/trip-collections.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { NextResponse } from 'next/server';
 import { requireAppProfile } from '@/lib/supabase/server-auth';
@@ -67,8 +68,11 @@ export async function PUT(request) {
       }
       const incoming = new Map((Array.isArray(state.projects) ? state.projects : []).map(project => [project?.id, project]));
       for (const project of current.state?.projects || []) {
-        if (project.owner === profile.display_name) continue;
         const next = incoming.get(project.id);
+        if (next && !collectionEditsPreservePayments(project, next.fundCollections || [])) {
+          return NextResponse.json({ error: 'รอบหรือสมาชิกที่มีการชำระแล้วหรือรอตรวจไม่สามารถแก้ยอดหรือลบได้' }, { status: 409 });
+        }
+        if (project.owner === profile.display_name) continue;
         const protectedFields = item => ({
           pending: item?.pending || [],
           collections: item?.fundCollections || [],

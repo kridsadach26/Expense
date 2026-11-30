@@ -28,3 +28,15 @@ export function allocateCollection(project, round, memberId, together, cents) {
     return { id: item.id, cents: value };
   }).filter(item => item.cents > 0);
 }
+
+export function collectionEditsPreservePayments(project, nextRounds) {
+  if (!Array.isArray(nextRounds)) return false;
+  return (project.fundCollections || []).every(round => {
+    const locked = collectionStatus(project, round).filter(target => target.paid > 0 || target.pending > 0);
+    if (!locked.length) return true;
+    const next = nextRounds.find(item => item.id === round.id);
+    return Boolean(next && next.holderId === round.holderId && locked.every(target =>
+      next.targets?.some(item => item.id === target.id && item.cents === target.cents)
+    ));
+  });
+}
