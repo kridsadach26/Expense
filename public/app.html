@@ -454,6 +454,7 @@
 
 .project-expense-row{cursor:pointer}.project-expense-row:hover{background:#fff8ef}.project-expense-link{color:inherit;background:none;border:0;text-align:left;text-decoration:underline;font-weight:700;padding:0;margin-right:8px;cursor:pointer}.project-proof-image{align-self:start;padding:4px}.project-proof-image img{display:block}
 .collection-target-row,.collection-target-row .actions{flex-wrap:wrap}.collection-target-amount{width:120px}
+.trip-split-member{display:flex;align-items:center;gap:8px}.trip-split-member input[type=checkbox]{width:auto}.trip-split-member input[type=number]{width:120px;margin-left:auto}
 </style>
 <link rel="stylesheet" href="/assets/trips.css?v=2.6.2">
 </head>
@@ -785,7 +786,7 @@
 
       <div id="projectTabPending" class="project-tab-panel hidden">
         <div class="section-title"><h2>รายการจากลิงก์หรือ QR</h2></div>
-        <div class="card"><button class="btn btn-light" onclick="refreshProjectInbox()">โหลดรายการใหม่</button><div id="projectPending"></div></div>
+        <div class="card"><button class="btn btn-light" onclick="refreshProjectInbox()">โหลดรายการใหม่</button><p id="projectPendingStatus" class="muted" role="status"></p><div id="projectPending"></div></div>
       </div>
 
       <div id="projectTabTravel" class="project-tab-panel hidden">
@@ -1081,6 +1082,17 @@
     </section>
   </main>
 </div>
+
+<dialog id="tripSplitDialog">
+  <div class="dialog-head"><strong>แก้คนหาร</strong><button class="btn btn-light" type="button" onclick="closeDialogById('tripSplitDialog')">ปิด</button></div>
+  <form id="tripSplitForm" class="dialog-body">
+    <p id="tripSplitTitle" class="full"></p>
+    <label class="full">วิธีหาร<select id="tripSplitMode"><option value="equal">หารเท่ากัน</option><option value="custom">กำหนดยอดรายคน</option></select></label>
+    <div id="tripSplitMembers" class="full"></div>
+    <p id="tripSplitStatus" class="full muted" role="status"></p>
+    <button type="submit" class="btn btn-primary">บันทึกคนหาร</button>
+  </form>
+</dialog>
 
 <dialog id="detailDialog">
   <div class="dialog-head"><strong>รายละเอียดรายการ</strong><button class="btn btn-light" onclick="detailDialog.close()">ปิด</button></div>
@@ -1389,6 +1401,13 @@
 <dialog id="notificationCenterDialog"><div class="dialog-head"><strong>การแจ้งเตือน</strong><button class="btn btn-light" onclick="closeDialogById('notificationCenterDialog')">ปิด</button></div><div class="dialog-body"><div style="display:flex;justify-content:flex-end;margin-bottom:10px"><button class="btn btn-light" onclick="markAllNotificationsRead()">อ่านทั้งหมดแล้ว</button></div><div id="notificationCenterList"></div></div></dialog>
 <div id="toastStack" class="toast-stack"></div>
 
-<script src="/assets/harmony-app-v2.js?v=2.7.3" defer></script>
+<section id="cloudConflictHelp" hidden class="notice" style="position:fixed;bottom:12px;left:12px;z-index:120;max-width:min(460px,calc(100vw - 24px))">
+  <strong>มีข้อมูล Cloud เปลี่ยนพร้อมกัน</strong>
+  <p>ดาวน์โหลดงานในเครื่องไว้ก่อน แล้วโหลดข้อมูลล่าสุดเพื่อทำรายการต่อ</p>
+  <button type="button" class="btn btn-light" id="saveConflictBackup">ดาวน์โหลดสำรอง</button>
+  <button type="button" class="btn btn-light" id="reloadConflictCloud">โหลดข้อมูลล่าสุด</button>
+</section>
+<script src="/assets/cloud-state-merge.js?v=2.7.5" defer></script>
+<script src="/assets/harmony-app-v2.js?v=2.7.5" defer></script>
 </body>
 </html>

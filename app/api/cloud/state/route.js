@@ -1,3 +1,4 @@
+import { applyExpenseChange } from '@/lib/project-expense-edits.mjs';
 import { collectionEditsPreservePayments } from '@/public/assets/trip-collections.mjs';
 import { isDeepStrictEqual } from 'node:util';
 import { NextResponse } from 'next/server';
@@ -18,11 +19,18 @@ async function householdContext(auth) {
   return { admin, profile };
 }
 
-export async function GET() {
+export async function GET(request) {
   try {
     const auth = await requireAppProfile();
     if (!auth.ok) return NextResponse.json({ error: auth.message }, { status: auth.status });
     const { admin, profile } = await householdContext(auth);
+    const knownVersion = new URL(request.url).searchParams.get('version');
+    if (knownVersion !== null) {
+      const { data: current, error: versionError } = await admin.from('household_app_state')
+        .select('version').eq('household_id', profile.household_id).maybeSingle();
+      if (versionError) throw versionError;
+      if (current && String(current.version) === knownVersion) return NextResponse.json({ exists: true, unchanged: true });
+    }
     const { data, error } = await admin
       .from('household_app_state')
       .select('state, version, updated_at, updated_by_profile_id')
@@ -102,5 +110,36 @@ export async function PUT(request) {
   } catch (error) {
     console.error(error);
     return NextResponse.json({ error: error.message || 'บันทึกข้อมูล Cloud ไม่สำเร็จ' }, { status: 500 });
+  }
+}
+
+export async function PATCH(request) {
+  try {
+    const auth = await requireAppProfile();
+    if (!auth.ok) return NextResponse.json({ error: auth.message }, { status: auth.status });
+    const body = await request.json();
+    const { admin, profile } = await householdContext(auth);
+    const table = admin.from('household_app_state');
+    const key = profile.household_id;
+    const { data: current, error: readError } = await table.select('state,version')
+      .eq('household_id', key).maybeSingle();
+    if (readError) throw readError;
+    if (!current || Number(current.version) !== body.version) {
+      return NextResponse.json({ error: 'ข้อมูลมีการเปลี่ยนแปลง โหลดรายการล่าสุดแล้วลองอีกครั้ง' }, { status: 409 });
+    }
+    const project = current.state.projects?.find(item => item.id === body.projectId);
+    if (!project || project.owner !== profile.display_name || project.status !== 'active') {
+      return NextResponse.json({ error: 'เจ้าของทริปที่กำลังดำเนินการเท่านั้นที่แก้รายการได้' }, { status: 403 });
+    }
+    const change = applyExpenseChange(project, body.action, body);
+    if (!change) return NextResponse.json({ error: 'ตรวจรายชื่อคนหารและยอดแบ่ง แล้วลองใหม่' }, { status: 400 });
+    const { data: saved, error } = await table.update({ state: current.state, updated_by_profile_id: profile.id })
+      .eq('household_id', key).eq('version', current.version).select('version').maybeSingle();
+    if (error) throw error;
+    if (!saved) return NextResponse.json({ error: 'ข้อมูลมีการเปลี่ยนแปลง โหลดรายการล่าสุดแล้วลองอีกครั้ง' }, { status: 409 });
+    return NextResponse.json({ ...change, version: Number(saved.version) });
+  } catch (error) {
+    console.error(error);
+    return NextResponse.json({ error: 'บันทึกรายการไม่สำเร็จ กรุณาลองใหม่' }, { status: 500 });
   }
 }

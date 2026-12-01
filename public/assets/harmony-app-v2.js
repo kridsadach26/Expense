@@ -257,6 +257,7 @@ let cloudReady=false;
 let cloudSaveTimer=null;
 let cloudSaving=false;
 let cloudVersion=null;
+let cloudBaseline=null;
 let cloudDirty=false;
 let cloudEditCount=0;
 let cloudSaveAgain=false;
@@ -373,19 +374,48 @@ async function saveCloudState(){
   if(!cloudReady||!appLifecycle.ready||cloudVersion===null)return false;
   if(cloudSaving){cloudSaveAgain=true;return;}
   const edits=cloudEditCount;
-  const snapshot=structuredClone(cloudStateSnapshot());
+  const localSnapshot=structuredClone(cloudStateSnapshot());
+  let snapshot=localSnapshot;
   cloudSaving=true;setCloudStatus('กำลังบันทึก…','syncing');
+  let reconciled=false;
   try{
-    const {res,data}=await fetchJsonWithTimeout('/api/cloud/state',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({state:snapshot,version:cloudVersion})});
-    if(!res.ok)throw Object.assign(new Error(data.error||'บันทึกไม่สำเร็จ'),{status:res.status});
-    cloudVersion=data.version;
+    let version=cloudVersion;
+    for(let attempt=0;attempt<3;attempt++){
+      const {res,data}=await fetchJsonWithTimeout('/api/cloud/state',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({state:snapshot,version})});
+      if(res.ok){cloudVersion=data.version;break;}
+      if(res.status!==409||!cloudBaseline||attempt===2)throw Object.assign(new Error(data.error||'บันทึกไม่สำเร็จ'),{status:res.status});
+      const latest=await fetchJsonWithTimeout('/api/cloud/state',{cache:'no-store'});
+      if(!latest.res.ok||!latest.data.exists)throw new Error('โหลดข้อมูลล่าสุดไม่สำเร็จ');
+      if(edits!==cloudEditCount){cloudSaveAgain=true;return false;}
+      try{snapshot=mergeCloudChanges(cloudBaseline,localSnapshot,latest.data.state)}
+      catch{throw Object.assign(new Error('รายการเดียวกันถูกแก้จากอีกเครื่อง กรุณาสำรองงานในเครื่องก่อนโหลดข้อมูลล่าสุด'),{status:409})}
+      version=latest.data.version;
+      reconciled=true;
+    }
+    const before=cloudBaseline;
+    cloudBaseline=structuredClone(snapshot);
+    if(reconciled){
+      if(edits===cloudEditCount){
+        applyCloudState(snapshot);
+      }else{
+        try{applyCloudState(mergeCloudChanges(before,cloudStateSnapshot(),snapshot))}
+        catch{
+          cloudVersion=null;
+          throw Object.assign(new Error('มีรายการใหม่ในเครื่องระหว่างซิงก์ กรุณาสำรองงานก่อนโหลดข้อมูลล่าสุด'),{status:409});
+        }
+      }
+      renderAll();
+      if(projectById())renderProjectDetail();
+    }
     if(edits===cloudEditCount)cloudDirty=false;
+    $('cloudConflictHelp').hidden=true;
     clearLegacyCloudData();
     if(!cloudDirty)writeCloudCache(snapshot);
     setCloudStatus(cloudDirty?'รอบันทึก…':'บันทึกบน Cloud แล้ว',cloudDirty?'syncing':'ok');
     return true;
   }catch(err){
     console.error(err);setCloudStatus('Cloud มีปัญหา','error');
+    if(err.status===409)$('cloudConflictHelp').hidden=false;
     reportRuntimeError(err.name==='AbortError'?'บันทึก Cloud ใช้เวลานานเกินไป ระบบจะลองใหม่เมื่อมีการเปลี่ยนแปลง':'บันทึก Cloud ไม่สำเร็จ: '+err.message,err);
   }finally{
     cloudSaving=false;
@@ -425,6 +455,7 @@ async function bootstrapCloudState(){
     const profileName=data.activeProfile?.name||activeUser||Object.keys(profiles||{})[0];
     if(!profileName){if(!cacheRendered){redirectToLogin('ไม่พบโปรไฟล์ที่กำลังใช้งาน');appLifecycle.booting=false;return;}}
     else persistActiveUser(profileName);
+    cloudBaseline=structuredClone(cloudStateSnapshot());
     cloudReady=true;clearLegacyCloudData();
     renderLoadedState();
     handleProjectDeepLink();
@@ -744,12 +775,12 @@ document.querySelectorAll('[data-period]').forEach(btn=>btn.addEventListener('cl
 ['summaryMonth','summaryQuarter','summaryYear'].forEach(id=>$(id).addEventListener('change',renderDashboard));
 
 
-document.querySelectorAll('nav button').forEach(btn=>btn.addEventListener('click',()=>showPage(btn.dataset.page)));
+document.querySelectorAll('nav button[data-page]').forEach(btn=>btn.addEventListener('click',()=>showPage(btn.dataset.page)));
 function showPage(id,{updateUrl=true}={}){
-  const target=$(id);if(!target){reportRuntimeError('ไม่พบหน้าที่ร้องขอ: '+id);return}
+  const target=id?$(id):null;if(!target?.classList.contains('page'))return;
   document.querySelectorAll('.page').forEach(p=>p.classList.add('hidden'));
   target.classList.remove('hidden');
-  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.page===id));
+  document.querySelectorAll('nav button[data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===id));
   const renderers={projects:renderProjects,calendar:renderCalendar,budget:renderBudgets,recurring:renderRecurring,cards:renderCards};
   try{renderers[id]?.()}catch(err){reportRuntimeError('เปิดหน้า '+id+' ไม่สำเร็จ',err)}
   if(id==='settings'){try{refreshProfilesUI();refreshCategories();loadStorageUsage()}catch(err){reportRuntimeError('โหลดหน้าตั้งค่าไม่สำเร็จ',err)}}
@@ -2036,12 +2067,93 @@ function openProjectExpenseDetail(id){
     <p>ผู้จ่าย ${memberName(expense.payerId)} · ${escapeHtml(entryCategoryLabel(expense))}</p>
     ${expense.note?`<p>${escapeHtml(expense.note)}</p>`:''}
     ${expense.shares?.length?`<h3>การแบ่งยอด</h3><table><tbody>${expense.shares.map(share=>`<tr><td>${memberName(share.memberId)}</td><td>${projectCurrency(project,share.amount)}</td></tr>`).join('')}</tbody></table>`:''}
+    ${project.owner===activeUser&&project.status==='active'?'<button type="button" class="btn btn-light" id="editTripExpenseSplit">แก้คนหาร</button>':''}
     <h3>สลิป / หลักฐาน</h3>
     <div class="bill-grid">${images.length?images.map((src,index)=>`<button type="button" class="btn btn-light project-proof-image" data-proof-index="${index}"><img src="${escapeHtml(src)}" alt="เปิดรูปหลักฐาน ${index+1}"></button>`).join(''):'<div class="muted">ไม่มีรูปแนบ</div>'}</div>`;
   $('detailBody').querySelectorAll('[data-proof-index]').forEach(button=>{
     button.addEventListener('click',()=>openTripImage(images[Number(button.dataset.proofIndex)]));
   });
+  $('editTripExpenseSplit')?.addEventListener('click',()=>openTripSplitEditor(project,expense));
   openDialogById('detailDialog');
+}
+let tripSplitEdit;
+function openTripSplitEditor(project,expense){
+  tripSplitEdit={projectId:project.id,expenseId:expense.id};
+  const base=expenseBaseAmount(expense),original=Number(expense.amount);
+  const shares=new Map((expense.originalShares||expense.shares?.map(item=>({
+    memberId:item.memberId,amount:Number(item.amount)/base*original
+  }))||[]).map(item=>[item.memberId,item.amount]));
+  const equal=original/shares.size;
+  $('tripSplitMode').value=[...shares.values()].some(amount=>Math.abs(amount-equal)>0.005)?'custom':'equal';
+  $('tripSplitTitle').textContent=expense.name+' · '+projectCurrency({currency:expense.currency||project.currency},original);
+  $('tripSplitMembers').innerHTML=project.members.filter(member=>member.active!==false||shares.has(member.id)).map(member=>`
+    <label class="trip-split-member"><input type="checkbox" name="member" value="${escapeHtml(member.id)}" ${shares.has(member.id)?'checked':''}>
+    ${escapeHtml(member.name)}${member.active===false?' (ออกจากทริปแล้ว)':''}
+    <input type="number" min="0" step="any" aria-label="ยอดหารของ ${escapeHtml(member.name)}" value="${escapeHtml(shares.get(member.id)??'')}"></label>
+  `).join('');
+  $('tripSplitStatus').textContent='';
+  updateTripSplitFields();
+  closeDialogById('detailDialog');
+  openDialogById('tripSplitDialog');
+}
+function updateTripSplitFields(){
+  const custom=$('tripSplitMode').value==='custom';
+  $('tripSplitMembers').querySelectorAll('.trip-split-member').forEach(row=>{
+    const amount=row.querySelector('[type=number]');
+    amount.hidden=!custom;
+    amount.disabled=!custom||!row.querySelector('[type=checkbox]').checked;
+    amount.required=!amount.disabled;
+  });
+}
+$('tripSplitMode').addEventListener('change',updateTripSplitFields);
+$('tripSplitMembers').addEventListener('change',updateTripSplitFields);
+$('tripSplitForm').addEventListener('submit',async event=>{
+  event.preventDefault();
+  const project=projectById(),edit=tripSplitEdit,status=$('tripSplitStatus');
+  if(!edit||project?.id!==edit.projectId)return;
+  const checked=[...$('tripSplitMembers').querySelectorAll(':checked')];
+  if(!checked.length){status.textContent='เลือกผู้ร่วมหารอย่างน้อยหนึ่งคน';return;}
+  const body={action:'edit-expense-split',id:edit.expenseId,members:checked.map(input=>input.value)};
+  if($('tripSplitMode').value==='custom')body.amounts=checked.map(input=>Number(input.closest('label').querySelector('[type=number]').value));
+  const button=event.currentTarget.querySelector('[type=submit]');
+  if(button.disabled)return;
+  button.disabled=true;
+  status.textContent='กำลังบันทึก…';
+  try{
+    await saveTripExpenseChange(project,body,(data,target)=>{
+      const expense=target.expenses.find(item=>item.id===edit.expenseId);
+      expense.shares=data.shares;expense.originalShares=data.originalShares;
+    });
+    closeDialogById('tripSplitDialog');
+    if(projectById()===project){
+      renderProjectDetail();
+      openProjectExpenseDetail(edit.expenseId);
+    }
+    showToast('บันทึกคนหารแล้ว');
+  }catch(error){status.textContent=error.message}
+  finally{button.disabled=false}
+});
+async function saveTripExpenseChange(project,body,apply){
+  if(cloudDirty||cloudSaving||cloudVersion===null)throw new Error('รอให้ข้อมูลบันทึกเสร็จ แล้วลองใหม่');
+  cloudSaving=true;
+  let conflict=false;
+  try{
+    const {res,data}=await fetchJsonWithTimeout('/api/cloud/state',{
+      method:'PATCH',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({...body,projectId:project.id,version:cloudVersion})
+    });
+    conflict=res.status===409;
+    if(!res.ok)throw new Error(data.error||'บันทึกไม่สำเร็จ');
+    cloudVersion=data.version;
+    const savedProject=cloudBaseline?.projects?.find(item=>item.id===project.id);
+    if(savedProject)apply(data,savedProject);
+    apply(data,project);
+    if(!cloudDirty)writeCloudCache(cloudStateSnapshot());
+  }finally{
+    cloudSaving=false;
+    if(cloudSaveAgain){cloudSaveAgain=false;queueCloudSave();}
+    if(conflict)await refreshProjectInbox();
+  }
 }
 function deleteProjectExpense(id){
   const p=projectById();
@@ -2364,20 +2476,27 @@ $('closeProjectBtn')?.addEventListener('click',closeCurrentProject);
 $('cancelProjectBtn')?.addEventListener('click',cancelCurrentProject);
 $('deleteCancelledProjectBtn')?.addEventListener('click',deleteCancelledProject);
 
+let inboxRefreshing=false;
+setInterval(()=>{
+  if(!document.hidden&&!$('projectDetail').classList.contains('hidden')&&!$('projectTabPending').classList.contains('hidden'))refreshProjectInbox();
+},10000);
 async function refreshProjectInbox(){
-  if(cloudDirty||cloudSaving||cloudVersion===null)return;
+  if(inboxRefreshing||cloudDirty||cloudSaving||cloudVersion===null)return;
+  inboxRefreshing=true;
   const edits=cloudEditCount;
   try{
-    const {res,data}=await fetchJsonWithTimeout('/api/cloud/state',{cache:'no-store'});
+    const {res,data}=await fetchJsonWithTimeout('/api/cloud/state?version='+encodeURIComponent(cloudVersion),{cache:'no-store'});
     if(!res.ok||!data.exists)throw new Error(data.error||'โหลดรายการใหม่ไม่ได้');
-    if(cloudDirty||cloudSaving||edits!==cloudEditCount||data.version<=cloudVersion)return;
+    if(data.unchanged||cloudDirty||cloudSaving||edits!==cloudEditCount||data.version<=cloudVersion)return;
     cloudVersion=data.version;
     applyCloudState(data.state);
+    cloudBaseline=structuredClone(cloudStateSnapshot());
     writeCloudCache(cloudStateSnapshot());
     renderAll();
     if(projectById())renderProjectDetail();
     else showPage('projects');
   }catch(err){reportRuntimeError(err.message,err)}
+  finally{inboxRefreshing=false}
 }
 function openProjectShare(){
   const project=projectById();
@@ -2496,7 +2615,7 @@ function renderProjectPending(){
     const member=id=>escapeHtml(project.members.find(m=>m.id===id)?.name||'-');
     const title=item.kind==='collection'?'เงินกองกลาง · '+escapeHtml((project.fundCollections||[]).find(round=>round.id===item.collectionId)?.name||''):item.kind==='payment'?'แจ้งโอนเงินให้ '+member(item.toId):escapeHtml(item.name);
     const buttons=owner?`<div class="actions"><button class="btn btn-primary" data-approve>อนุมัติ</button><button class="btn btn-danger" data-reject>ปฏิเสธ</button></div>`:'';
-    return `<div class="list-row" data-request-id="${escapeHtml(item.id)}"><div><strong>${title}</strong><div>${escapeHtml(item.date)} · ผู้ส่ง ${member(item.submitterId)} · ${escapeHtml(projectCurrency(project,item.amount))}</div><div>${escapeHtml(item.note||'')}</div>${item.kind==='collection'?`<div class="muted">ลงยอดให้ ${item.allocations.map(entry=>member(entry.id)+' '+escapeHtml(projectCurrency(project,entry.cents/100))).join(' · ')}</div>`:''}${(item.images||[]).filter(isSafeTripImage).map(src=>`<button type="button" class="btn btn-light" data-review-image><img src="${escapeHtml(src)}" alt="เปิดดูหลักฐาน" style="max-width:160px"></button>`).join('')}${owner&&item.kind==='payment'&&item.images?.some(isSafeTripImage)?'<button type="button" class="btn btn-light" data-copy-payment-proof>ส่งลิงก์สลิปให้ผู้รับ</button>':''}</div>${item.kind==='collection'&&owner?'<button type="button" class="btn btn-light" data-collection-slip>ดูสลิปกองกลาง</button>':''}${buttons}</div>`;
+    return `<div class="list-row" data-request-id="${escapeHtml(item.id)}"><div><strong>${title}</strong><div>${escapeHtml(item.date)} · ผู้ส่ง ${member(item.submitterId)} · ${escapeHtml(projectCurrency(project,item.amount))}</div><div>${escapeHtml(item.note||'')}</div>${item.kind==='collection'?`<div class="muted">ลงยอดให้ ${item.allocations.map(entry=>member(entry.id)+' '+escapeHtml(projectCurrency(project,entry.cents/100))).join(' · ')}</div>`:''}${(item.images||[]).filter(isSafeTripImage).map(src=>`<button type="button" class="btn btn-light" data-review-image><img src="${escapeHtml(src)}" alt="เปิดดูหลักฐาน" loading="lazy" decoding="async" style="max-width:160px"></button>`).join('')}${owner&&item.kind==='payment'&&item.images?.some(isSafeTripImage)?'<button type="button" class="btn btn-light" data-copy-payment-proof>ส่งลิงก์สลิปให้ผู้รับ</button>':''}</div>${item.kind==='collection'&&owner?'<button type="button" class="btn btn-light" data-collection-slip>ดูสลิปกองกลาง</button>':''}${buttons}</div>`;
   }).join('')||'<div class="empty">ไม่มีรายการรอตรวจสอบ</div>';
   $('projectPending').querySelectorAll('[data-request-id]').forEach(row=>{
     row.querySelectorAll('[data-review-image]').forEach(button=>{
@@ -2526,6 +2645,19 @@ async function reviewProjectRequest(id,approve){
   if(!item||p.owner!==activeUser||p.status==='cancelled'||cloudSaving||cloudVersion===null)return;
   if(cloudDirty)return alert('กรุณารอให้ Cloud บันทึกรายการก่อนหน้าเสร็จ');
   if(!approve&&!confirm('ปฏิเสธรายการนี้หรือไม่?'))return;
+  if(item.kind!=='collection'&&item.kind!=='payment'&&p.status==='active'){
+    const status=$('projectPendingStatus');
+    status.textContent=approve?'กำลังอนุมัติ…':'กำลังปฏิเสธ…';
+    try{
+      await saveTripExpenseChange(p,{action:'review-expense',id,approve},(data,target)=>{
+        target.pending=target.pending.filter(entry=>entry.id!==id);
+        if(data.expense)(target.expenses||=[]).unshift(structuredClone(data.expense));
+      });
+      if(projectById()===p)renderProjectDetail();
+      status.textContent=approve?'อนุมัติแล้ว':'ปฏิเสธแล้ว';
+    }catch(error){status.textContent=error.message}
+    return;
+  }
   const before=structuredClone(p);
   if(approve&&item.kind==='collection'){
     const round=(p.fundCollections||[]).find(entry=>entry.id===item.collectionId);
@@ -2663,6 +2795,10 @@ $('saveNotifyBtn').onclick=()=>{
   appSettings.notifyCard=$('notifyCard').checked;
   queueCloudSave();
   renderNotifications();alert('บันทึกการแจ้งเตือนแล้ว');
+};
+$('saveConflictBackup').onclick=()=>$('backupBtn').click();
+$('reloadConflictCloud').onclick=()=>{
+  if(confirm('โหลดข้อมูลล่าสุดจาก Cloud หรือไม่? งานที่ยังไม่ได้บันทึกในเครื่องจะหาย ควรดาวน์โหลดสำรองก่อน'))location.reload();
 };
 $('backupBtn').onclick=()=>{
   const data={version:3,exportedAt:new Date().toISOString(),entries,appSettings,profiles,categories,categoryCatalog,tagLibrary,merchantCategoryMemory,budgets,recurringItems,creditCards,projects,calendarItems,appNotifications};
