@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>โปรเจกต์ที่แชร์ | Harmony Haven</title>
-<link rel="stylesheet" href="/assets/project-guest.css?v=2.7.0">
+<link rel="stylesheet" href="/assets/project-guest.css?v=2.7.6">
 <main class="guest-page">
   <div class="guest-brand">Harmony Haven <span>ทริปของเรา</span></div>
   <header class="hero" id="tripOverviewTop">
@@ -20,20 +20,24 @@
     <p>ตรวจสอบยอดเงินเข้าบัญชี แล้วแจ้งคนจัดทริปเพื่อยืนยันรายการ</p>
   </section>
   <nav id="projectNav" class="guest-nav" aria-label="เมนูทริป" hidden>
-    <div class="nav-group">
-    <a href="#tripOverviewTop">ภาพรวม</a>
-    <a id="scheduleLink" href="#projectSchedule">กำหนดการ</a>
-    <a href="#expenses">ค่าใช้จ่าย</a>
-    <a id="collectionNav" href="#guestCollections" hidden>เก็บเงินกองกลาง</a>
-    <a href="#balances">เคลียร์ยอด</a>
-    <a href="#guestTripReport">สรุปทริป</a>
-    </div>
-    <div class="nav-group nav-actions">
-    <a id="submitLink" href="#submitRequest" data-action="expense">ส่งค่าใช้จ่าย</a>
-    <a id="reportPaymentLink" href="#submitRequest" data-action="payment">แจ้งว่าโอนแล้ว</a>
+    <div class="nav-group" role="tablist" aria-label="ส่วนต่าง ๆ ของทริป">
+      <button type="button" role="tab" id="tripOverviewTab" aria-controls="overview" aria-selected="true">ภาพรวม</button>
+      <button type="button" role="tab" id="scheduleLink" aria-controls="schedulePanel" aria-selected="false" tabindex="-1">กำหนดการ</button>
+      <button type="button" role="tab" id="suppliesTab" aria-controls="suppliesPanel" aria-selected="false" tabindex="-1">ของที่ต้องเตรียม</button>
+      <button type="button" role="tab" id="expensesTab" aria-controls="expensesPanel" aria-selected="false" tabindex="-1">ค่าใช้จ่าย</button>
+      <button type="button" role="tab" id="collectionNav" aria-controls="guestCollections" aria-selected="false" tabindex="-1" hidden>กองกลาง</button>
+      <button type="button" role="tab" id="settlementsTab" aria-controls="settlementsPanel" aria-selected="false" tabindex="-1">เคลียร์ยอด</button>
+      <button type="button" role="tab" id="reportTab" aria-controls="reportPanel" aria-selected="false" tabindex="-1">สรุปทริป</button>
     </div>
   </nav>
-  <div id="overview" hidden>
+  <section id="overview" role="tabpanel" aria-labelledby="tripOverviewTab" tabindex="0" hidden>
+    <div class="guest-overview">
+      <section class="guest-card overview-feature"><h2>กำหนดการ</h2><p id="schedulePreview"></p><button type="button" data-open-tab="scheduleLink">ดูกำหนดการ</button></section>
+      <section class="guest-card overview-feature"><h2>ของที่ต้องเตรียม</h2><p id="supplyPreview"></p><button type="button" data-open-tab="suppliesTab">เปิดรายการ</button></section>
+      <section id="tripMembers" class="guest-card members-card"><h2>เพื่อนร่วมทริป</h2><div id="members" class="members"></div></section>
+    </div>
+  </section>
+  <div id="schedulePanel" role="tabpanel" aria-labelledby="scheduleLink" tabindex="0" hidden>
     <section id="itinerary" class="guest-card attachment-card" hidden>
       <h2>ไฟล์กำหนดการ</h2>
       <p id="filename"></p>
@@ -47,8 +51,27 @@
       <img id="itineraryImage" alt="กำหนดการทริป" hidden>
     </section>
     <section id="projectSchedule" class="guest-card schedule-card"><h2>แผนรายวัน</h2><div id="schedule"></div></section>
-    <section id="tripMembers" class="guest-card members-card"><h2>เพื่อนร่วมทริป</h2><div id="members" class="members"></div></section>
-    <section class="guest-card" id="guestCollections" hidden>
+  </div>
+  <section id="suppliesPanel" role="tabpanel" aria-labelledby="suppliesTab" tabindex="0" hidden>
+    <div class="guest-card">
+      <div class="section-heading"><div><h2>ของที่ต้องเตรียม</h2><p>ช่วยกันลิสต์ของที่ต้องซื้อ วัตถุดิบ และของที่จะเอาไป</p></div>
+        <button type="button" id="showSupplyForm" aria-controls="supplyForm" aria-expanded="false" hidden>+ เสนอของ</button>
+      </div>
+      <form id="supplyForm" class="inline-form" hidden>
+        <div class="form-grid">
+          <label>ชื่อของคุณ<select name="memberId" required></select></label>
+          <label>หมวด<select name="category" required><option value="buy">ของที่ต้องซื้อ</option><option value="ingredient">วัตถุดิบทำอาหาร</option><option value="bring">ของที่จะเอาไป</option></select></label>
+          <label>ชื่อของ<input name="name" maxlength="120" placeholder="เช่น ไข่ไก่" required></label>
+          <label>จำนวน / หน่วย<input name="quantity" maxlength="60" placeholder="เช่น 1 แผง"></label>
+        </div>
+        <label>รายละเอียด<textarea name="note" maxlength="500" rows="2" placeholder="เช่น ใช้ทำอาหารเช้าวันเสาร์"></textarea></label>
+        <button type="submit">ส่งข้อเสนอ</button>
+      </form>
+      <p id="supplyStatus" role="status"></p>
+      <div id="supplyGroups" class="supply-groups"></div>
+    </div>
+  </section>
+  <section class="guest-card" id="guestCollections" role="tabpanel" aria-labelledby="collectionNav" tabindex="0" hidden>
       <h2>รอบเก็บเงินกองกลาง</h2>
       <div id="guestCollectionList"></div>
       <form id="guestCollectionForm" hidden>
@@ -64,19 +87,31 @@
         <p id="guestCollectionStatus" role="status"></p>
       </form>
     </section>
-    <details id="tripFinance" class="guest-card finance-card">
-      <summary>ค่าใช้จ่ายและการชำระ</summary>
-      <section id="guestTripReport"><h2>สรุปทริป</h2><div id="metrics" class="metrics"></div><div id="guestTransfers"></div></section>
-      <section id="fundSection" hidden><h2>เงินกองกลาง</h2><div id="fundMetrics" class="metrics"></div><p id="fundHolder"></p></section>
-      <section><h2>ยอดสุทธิและคู่จ่ายร่วม</h2><div id="balances"></div></section>
-      <section><h2>ค่าใช้จ่ายของทริป</h2><div id="expenses"></div></section>
-      <section><h2>ประวัติการชำระ</h2><div id="payments"></div></section>
-    </details>
-  </div>
+  <section id="expensesPanel" role="tabpanel" aria-labelledby="expensesTab" tabindex="0" hidden>
+    <div class="guest-card">
+      <div class="section-heading"><div><h2>ค่าใช้จ่ายของทริป</h2><p id="expenseTotal"></p></div>
+        <button type="button" id="submitLink" data-request="expense" aria-controls="submitRequest" aria-expanded="false" hidden>+ ส่งค่าใช้จ่าย</button>
+      </div>
+      <div id="expenses"></div>
+    </div>
+  </section>
+  <section id="settlementsPanel" role="tabpanel" aria-labelledby="settlementsTab" tabindex="0" hidden>
+    <div class="guest-card">
+      <div class="section-heading"><h2>ใครต้องโอนคืนใคร</h2><button type="button" id="reportPaymentLink" data-request="payment" aria-controls="submitRequest" aria-expanded="false" hidden>แจ้งว่าโอนแล้ว</button></div>
+      <div id="guestTransfers"></div>
+    </div>
+    <div class="guest-card"><h2>ยอดสุทธิและคู่จ่ายร่วม</h2><div id="balances"></div></div>
+    <div class="guest-card"><h2>ประวัติการชำระ</h2><div id="payments"></div></div>
+  </section>
+  <section id="reportPanel" role="tabpanel" aria-labelledby="reportTab" tabindex="0" hidden>
+    <div class="guest-card"><h2>สรุปทริป</h2><div id="metrics" class="metrics"></div></div>
+    <div class="guest-card"><h2>ยอดรวมแยกตามหมวด</h2><div id="expenseCategoryTotals"></div></div>
+    <div class="guest-card" id="fundSection" hidden><h2>เงินกองกลาง</h2><div id="fundMetrics" class="metrics"></div><p id="fundHolder"></p></div>
+  </section>
   <form id="submitRequest" class="guest-card guest-form" hidden>
     <h2 id="guestRequestTitle">ส่งค่าใช้จ่าย</h2>
     <label>ชื่อผู้ส่ง<select name="memberId" required></select></label>
-    <label>ประเภทรายการ<select name="action"><option value="expense">ค่าใช้จ่ายที่ออกเอง</option><option value="payment">แจ้งโอนเงินให้สมาชิก</option></select></label>
+    <input type="hidden" name="action" value="expense">
     <label>วันที่<input name="date" type="date" required></label>
     <label>ยอดเงิน <span id="currency"></span><input name="amount" type="number" min="0.01" max="100000000" step="0.01" required></label>
     <fieldset id="expenseFields">
@@ -106,5 +141,5 @@
     <button id="nextProof" type="button">รูปถัดไป</button>
   </div>
 </dialog>
-<script src="/assets/project-guest.js?v=2.7.0" defer></script>
+<script src="/assets/project-guest.js?v=2.7.6" defer></script>
 </html>

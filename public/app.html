@@ -456,7 +456,7 @@
 .collection-target-row,.collection-target-row .actions{flex-wrap:wrap}.collection-target-amount{width:120px}
 .trip-split-member{display:flex;align-items:center;gap:8px}.trip-split-member input[type=checkbox]{width:auto}.trip-split-member input[type=number]{width:120px;margin-left:auto}
 </style>
-<link rel="stylesheet" href="/assets/trips.css?v=2.6.2">
+<link rel="stylesheet" href="/assets/trips.css?v=2.7.6">
 </head>
 <body class="app-loading">
 
@@ -732,6 +732,7 @@
       <nav class="trip-tabs" aria-label="เมนูทริป" style="position:static">
         <button class="active" data-project-tab="overview">ภาพรวม</button>
         <button id="projectTravelTabBtn" class="hidden" data-project-tab="travel">กำหนดการ</button>
+        <button data-project-tab="supplies">ของที่ต้องเตรียม</button>
         <button data-project-tab="expenses">ค่าใช้จ่าย</button>
         <button data-project-tab="collections">เก็บเงินกองกลาง</button>
         <button data-project-tab="settlements">เคลียร์ยอด</button>
@@ -752,6 +753,11 @@
         <div id="projectTripClearMetric" class="card metric hidden"><div class="label">ยอดต้องเคลียร์ตอนนี้</div><div id="projectTripClearTotal" class="value">฿0</div></div>
       </div>
 
+      </div>
+
+      <div id="projectTabSupplies" class="project-tab-panel hidden">
+        <div class="section-title"><h2>ของที่ต้องเตรียม</h2><button type="button" class="btn btn-light" onclick="refreshProjectInbox()">โหลดรายการล่าสุด</button></div>
+        <div id="tripSuppliesList" class="trip-supplies-grid"></div>
       </div>
 
       <div id="projectTabExpenses" class="project-tab-panel hidden">
@@ -1407,7 +1413,7 @@
   <button type="button" class="btn btn-light" id="saveConflictBackup">ดาวน์โหลดสำรอง</button>
   <button type="button" class="btn btn-light" id="reloadConflictCloud">โหลดข้อมูลล่าสุด</button>
 </section>
-<script src="/assets/cloud-state-merge.js?v=2.7.5" defer></script>
-<script src="/assets/harmony-app-v2.js?v=2.7.5" defer></script>
+<script src="/assets/cloud-state-merge.js?v=2.7.6" defer></script>
+<script src="/assets/harmony-app-v2.js?v=2.7.6" defer></script>
 </body>
 </html>

@@ -39,3 +39,15 @@
   .printing-trip-report .trip-report-section h3{break-after:avoid}
   .printing-trip-report .trip-report-section tr{break-inside:avoid}
 }
+
+.trip-supplies-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
+.trip-supplies-grid h3 { margin:0 0 10px; }
+.trip-supply {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px 8px; align-items:center;
+  border-top:1px solid #e3e8e6; padding:12px 0; overflow-wrap:anywhere;
+}
+.trip-supply .full { grid-column:1/-1; }
+.trip-supply p { margin:0; white-space:pre-wrap; }
+.trip-supply select { width:auto; max-width:100%; }
+.trip-supply-state { font-size:.85rem; color:#275748; background:#edf5ef; border-radius:8px; padding:3px 8px; }
+@media(max-width:1000px) { .trip-supplies-grid { grid-template-columns:1fr; } }

@@ -86,8 +86,8 @@ function renderOverview(project) {
     }
   };
   element('projectMeta').textContent = [
-    [view.start, view.end].filter(Boolean).join(' ถึง '),
-    view.destination,
+    [...new Set([view.start, view.end].filter(Boolean))].map(guestDate).join(' – '),
+    view.destination, view.cities,
     project.open ? 'กำลังดำเนินการ' : 'ปิดโปรเจกต์แล้ว'
   ].filter(Boolean).join(' · ');
   metric('metrics', 'ค่าใช้จ่ายรวม', money(view.total));
@@ -105,18 +105,45 @@ function renderOverview(project) {
     item.name, Math.abs(item.net) <= 0.005 ? 'เคลียร์แล้ว' : item.net < 0 ? 'ต้องจ่าย' : 'ต้องรับคืน',
     money(Math.abs(item.net) <= 0.005 ? 0 : Math.abs(item.net))
   ], 'ยังไม่มีสมาชิก');
-  rows('expenses', view.expenses, item => [
-    item.name || 'ค่าใช้จ่าย', [item.date, item.central ? 'จ่ายจากกองกลาง' : 'จ่ายโดย ' + item.payer].filter(Boolean).join(' · '),
-    money(item.value)
-  ], 'ยังไม่มีค่าใช้จ่าย', (row, expense) => {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'expenseProof';
-    button.textContent = expense.proofCount && expense.id ? 'ดูรายละเอียด · หลักฐาน ' + expense.proofCount + ' รูป' : 'ดูรายละเอียด';
-    row.classList.add('clickableExpense');
-    row.onclick = () => openExpenseProof(expense, money);
-    row.append(button);
-  });
+  const groups = new Map();
+  for (const item of view.expenses) {
+    const category = item.categoryPath?.[0] || 'ไม่ระบุหมวด';
+    if (!groups.has(category)) groups.set(category, []);
+    groups.get(category).push(item);
+  }
+  const categoryTotals = [...groups].map(([name, items]) => ({
+    name, items, value: items.reduce((sum, item) => sum + item.value, 0)
+  })).sort((a, b) => b.value - a.value || a.name.localeCompare(b.name, 'th'));
+  element('expenseTotal').textContent = money(view.total) + ' · ' + view.expenseCount + ' รายการ';
+  rows('expenseCategoryTotals', categoryTotals, ({ name, items, value }) => [
+    name, items.length + ' รายการ', money(value)
+  ], 'ยังไม่มีค่าใช้จ่าย');
+  if (!groups.size) element('expenses').textContent = 'ยังไม่มีค่าใช้จ่าย';
+  for (const [index, { name, items, value }] of categoryTotals.entries()) {
+    const group = document.createElement('details');
+    group.className = 'expense-group';
+    group.open = categoryTotals.length === 1;
+    const summary = document.createElement('summary');
+    const amount = document.createElement('strong');
+    amount.textContent = money(value);
+    summary.append(name + ' · ' + items.length + ' รายการ', amount);
+    const list = document.createElement('div');
+    list.id = 'expenseGroup' + index;
+    group.append(summary, list);
+    element('expenses').append(group);
+    rows(list.id, items, item => [
+      item.name || 'ค่าใช้จ่าย', [item.categoryPath?.slice(1).join(' › '), guestDate(item.date),
+        item.central ? 'จ่ายจากกองกลาง' : 'จ่ายโดย ' + item.payer].filter(Boolean).join(' · '), money(item.value)
+    ], '', (row, expense) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'expenseProof';
+      button.textContent = expense.proofCount && expense.id ? 'ดูรายละเอียด · หลักฐาน ' + expense.proofCount + ' รูป' : 'ดูรายละเอียด';
+      row.classList.add('clickableExpense');
+      row.onclick = () => openExpenseProof(expense, money);
+      row.append(button);
+    });
+  }
   rows('guestTransfers', view.transfers || [], item => [
     item.from + ' → ' + item.to, 'ยอดที่ต้องโอนคืน', money(item.amount)
   ], 'ไม่มีรายการที่ต้องโอนคืน');
@@ -134,7 +161,7 @@ function renderOverview(project) {
   for (const [date, items] of itineraryRows) {
     const title = document.createElement('h3');
     title.className = 'guest-day';
-    title.textContent = date;
+    title.textContent = guestDate(date);
     const list = document.createElement('div');
     list.id = 'guestDay' + (++day);
     const dayCard = document.createElement('div');
@@ -148,26 +175,51 @@ function renderOverview(project) {
     label.textContent = member.name;
     element('members').append(label);
   }
-  if (project.itinerary && !view.schedule.length) element('scheduleLink').href = '#itinerary';
+  const next = view.schedule.find(item => item.date >= new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format()) || view.schedule[0];
+  element('schedulePreview').textContent = next
+    ? [guestDate(next.date), next.time, next.title, next.place].filter(Boolean).join(' · ')
+    : project.itinerary ? 'มีไฟล์กำหนดการให้เปิดดู' : 'ยังไม่มีแผนรายวัน';
   const memberCount = element('tripMemberCount');
   memberCount.textContent = project.members.length + ' คนร่วมทริป';
   memberCount.hidden = !project.members.length;
   element('projectNav').hidden = false;
-  element('projectNav').addEventListener('click', event => {
-    const link = event.target.closest('a');
-    const href = link?.getAttribute('href');
-    if (!href) return;
-    event.preventDefault();
-    if (link.dataset.action) {
-      fields.action.value = link.dataset.action;
-      updateForm();
-    }
-    const target = element(href.slice(1));
-    const section = target?.closest('details');
-    if (section) section.open = true;
-    target?.scrollIntoView();
-  });
   element('overview').hidden = false;
+}
+
+function guestDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) return value || '';
+  const date = new Date(value + 'T00:00:00Z');
+  if (!Number.isFinite(date.getTime())) return value;
+  return new Intl.DateTimeFormat('th-TH-u-ca-gregory', {
+    dateStyle: 'medium', timeZone: 'UTC'
+  }).format(date);
+}
+
+const guestTabs = [...document.querySelectorAll('[role="tab"]')];
+function openGuestTab(tab, fromOverview = false) {
+  if (!tab || tab.hidden) return;
+  for (const item of guestTabs) {
+    const active = item === tab;
+    item.tabIndex = active ? 0 : -1;
+    item.setAttribute('aria-selected', String(active));
+    document.getElementById(item.getAttribute('aria-controls')).hidden = !active;
+  }
+  if (fromOverview) tab.focus();
+}
+for (const tab of guestTabs) tab.onclick = () => openGuestTab(tab);
+document.querySelector('[role="tablist"]').addEventListener('keydown', event => {
+  const available = guestTabs.filter(tab => !tab.hidden);
+  const index = available.indexOf(event.target);
+  if (index < 0) return;
+  const last = available.length - 1;
+  const next = { ArrowLeft: index === 0 ? last : index - 1, ArrowRight: index === last ? 0 : index + 1,
+    Home: 0, End: last }[event.key];
+  if (next === undefined) return;
+  event.preventDefault();
+  openGuestTab(available[next], true);
+});
+for (const button of document.querySelectorAll('[data-open-tab]')) {
+  button.onclick = () => openGuestTab(document.getElementById(button.dataset.openTab), true);
 }
 
 let collectionView;
@@ -194,7 +246,7 @@ function renderGuestCollections(project){
   const rounds=project.collections||[];
   collectionView={...project,collections:rounds};
   document.getElementById('collectionNav').hidden=!rounds.length;
-  document.getElementById('guestCollections').hidden=!rounds.length;
+  if (!rounds.length && document.getElementById('collectionNav').getAttribute('aria-selected') === 'true') openGuestTab(guestTabs[0]);
   const list=document.getElementById('guestCollectionList');
   const names=new Map(project.members.map(member=>[member.id,member.name]));
   const money=cents=>new Intl.NumberFormat('th-TH',{style:'currency',currency:project.currency}).format(cents/100);
@@ -292,7 +344,7 @@ function openExpenseProof(expense, money) {
   previous.onclick = () => { if (index > 0) { index--; load(); } };
   next.onclick = () => { if (index + 1 < expense.proofCount) { index++; load(); } };
   document.getElementById('proofSummary').textContent = [
-    money(expense.value), expense.date, expense.central ? 'จ่ายจากกองกลาง' : 'ผู้จ่าย ' + expense.payer
+    money(expense.value), guestDate(expense.date), expense.categoryPath?.join(' › '), expense.central ? 'จ่ายจากกองกลาง' : 'ผู้จ่าย ' + expense.payer
   ].filter(Boolean).join(' · ');
   const hasProof = Boolean(expense.id && expense.proofCount);
   previous.hidden = next.hidden = !hasProof || expense.proofCount < 2;
@@ -362,6 +414,96 @@ function renderItinerary(itinerary) {
   });
 }
 
+const supplyCategories = [
+  ['buy', 'ของที่ต้องซื้อ'],
+  ['ingredient', 'วัตถุดิบทำอาหาร'],
+  ['bring', 'ของที่จะเอาไป']
+];
+const supplyStates = { proposed: 'เสนอแล้ว', accepted: 'ตกลงเตรียม', ready: 'พร้อมแล้ว', declined: 'ไม่เลือก' };
+const supplyForm = document.getElementById('supplyForm');
+const supplyToggle = document.getElementById('showSupplyForm');
+const supplyStatus = document.getElementById('supplyStatus');
+let supplyRequestId = crypto.randomUUID();
+
+function renderSupplies(supplies) {
+  const list = document.getElementById('supplyGroups');
+  list.replaceChildren();
+  const active = supplies.filter(item => item.status !== 'declined');
+  document.getElementById('supplyPreview').textContent = active.length
+    ? 'พร้อมแล้ว ' + active.filter(item => item.status === 'ready').length + ' จาก ' + active.length + ' รายการ'
+    : 'ยังไม่มีรายการของที่ต้องเตรียม';
+  for (const [key, label] of supplyCategories) {
+    const items = supplies.filter(item => item.category === key);
+    const group = document.createElement('section');
+    group.className = 'supply-group';
+    const heading = document.createElement('h3');
+    heading.textContent = label;
+    group.append(heading);
+    if (!items.length) {
+      const empty = document.createElement('p');
+      empty.className = 'muted';
+      empty.textContent = 'ยังไม่มีรายการ';
+      group.append(empty);
+    }
+    for (const item of items) {
+      const row = document.createElement('article');
+      row.className = 'supply-row';
+      const title = document.createElement('strong');
+      title.textContent = [item.name, item.quantity].filter(Boolean).join(' · ');
+      const state = document.createElement('span');
+      state.className = 'supply-state';
+      state.dataset.state = item.status;
+      state.textContent = supplyStates[item.status] || supplyStates.proposed;
+      const author = document.createElement('small');
+      author.textContent = 'เสนอโดย ' + item.proposedBy;
+      row.append(title, state, author);
+      if (item.note) {
+        const note = document.createElement('p');
+        note.textContent = item.note;
+        row.append(note);
+      }
+      group.append(row);
+    }
+    list.append(group);
+  }
+}
+
+function initializeSupplies(project) {
+  renderSupplies(project.supplies || []);
+  supplyToggle.hidden = !project.open || !project.members.length;
+  supplyForm.elements.memberId.add(new Option('เลือกชื่อของคุณ', ''));
+  for (const { id, name } of project.members) supplyForm.elements.memberId.add(new Option(name, id));
+}
+
+supplyToggle.onclick = () => {
+  supplyForm.hidden = !supplyForm.hidden;
+  supplyToggle.setAttribute('aria-expanded', String(!supplyForm.hidden));
+  if (!supplyForm.hidden) supplyForm.elements.memberId.focus();
+};
+supplyForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const button = supplyForm.querySelector('button[type="submit"]');
+  if (button.disabled) return;
+  const payload = Object.fromEntries(new FormData(supplyForm));
+  button.disabled = true;
+  supplyStatus.textContent = 'กำลังส่งข้อเสนอ…';
+  try {
+    const saved = await send({ ...payload, action: 'supply', id: supplyRequestId });
+    supplyRequestId = crypto.randomUUID();
+    supplyForm.reset();
+    supplyForm.elements.memberId.value = payload.memberId;
+    supplyForm.hidden = true;
+    supplyToggle.setAttribute('aria-expanded', 'false');
+    if (document.getElementById('suppliesTab').getAttribute('aria-selected') === 'true') supplyToggle.focus();
+    renderSupplies(saved.supplies || []);
+    supplyStatus.textContent = 'ส่งข้อเสนอแล้ว';
+  } catch (error) {
+    supplyStatus.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+
 async function initialize() {
   try {
     if (!token) throw new Error('กรุณาเปิดจากลิงก์ที่ได้รับจากเจ้าของโปรเจกต์');
@@ -380,6 +522,7 @@ async function initialize() {
     document.getElementById('title').textContent = project.name;
     renderOverview(project);
     renderGuestCollections(project);
+    initializeSupplies(project);
     status.textContent = project.open ? '' : 'ทริปนี้ปิดแล้ว';
     renderItinerary(project.itinerary);
     document.getElementById('currency').textContent = '(' + project.currency + ')';
@@ -398,19 +541,32 @@ async function initialize() {
       document.getElementById('participants').append(label);
     }
     fields.date.defaultValue = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format();
-    if (!project.open) {
-      fields.action.querySelector('[value="expense"]').disabled = true;
-      fields.action.querySelector('[value="payment"]').defaultSelected = true;
-    }
-    form.hidden = !project.members.length;
-    document.getElementById('submitLink').hidden = form.hidden || !project.open;
-    document.getElementById('reportPaymentLink').hidden = form.hidden;
+    document.getElementById('submitLink').hidden = !project.members.length || !project.open;
+    document.getElementById('reportPaymentLink').hidden = !project.members.length;
     updateForm();
   } catch (error) {
     status.textContent = error.message;
   }
 }
-fields.action.addEventListener('change', updateForm);
+const requestButtons = [...document.querySelectorAll('[data-request]')];
+for (const button of requestButtons) button.onclick = () => {
+  if (form.querySelector('button[type="submit"]').disabled) return;
+  const close = !form.hidden && fields.action.value === button.dataset.request;
+  requestButtons.forEach(item => item.setAttribute('aria-expanded', String(item === button && !close)));
+  form.hidden = close;
+  if (close) return;
+  if (fields.action.value !== button.dataset.request) {
+    const member = fields.memberId.value;
+    form.reset();
+    fields.memberId.value = member;
+    requestId = crypto.randomUUID();
+    result.textContent = '';
+  }
+  fields.action.value = button.dataset.request;
+  button.closest('.section-heading').after(form);
+  updateForm();
+  fields.memberId.focus();
+};
 fields.memberId.addEventListener('change', updateForm);
 form.addEventListener('submit', async event => {
   event.preventDefault();
@@ -429,9 +585,9 @@ form.addEventListener('submit', async event => {
     payload.image = await compressProof(fd.get('image'));
     await send(payload);
     requestId = crypto.randomUUID();
-    const member = fields.memberId.value;
     form.reset();
-    fields.memberId.value = member;
+    fields.action.value = payload.action;
+    fields.memberId.value = payload.memberId;
     updateForm();
     result.textContent = 'ส่งแล้ว รอเจ้าของโปรเจกต์ตรวจสอบและอนุมัติ';
   } catch (error) {

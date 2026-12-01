@@ -1,3 +1,4 @@
+import { readSupplySuggestion, shareSupplySuggestions } from '@/lib/project-share-supplies.mjs';
 import { allocateCollection, collectionStatus } from '@/public/assets/trip-collections.mjs';
 import { itineraryBucket, itineraryFileType, itineraryObjectIsValid, itineraryPrefix, maxItineraryBytes } from '@/lib/project-itinerary.mjs';
 import { expenseProofImages, projectShareOverview } from '@/lib/project-share-overview.mjs';
@@ -143,6 +144,7 @@ export async function POST(request) {
           members: members.map(({ id, name }) => ({ id, name })),
           paymentPairs: project.paymentPairs || [],
           overview: projectShareOverview(project),
+          supplies: shareSupplySuggestions(project),
           collections: (project.fundCollections || []).map(round => ({
             id: round.id, name: round.name, dueDate: round.dueDate, closed: Boolean(round.closed || project.status !== 'active'),
             account: round.closed || project.status !== 'active' ? null : round.account,
@@ -155,63 +157,75 @@ export async function POST(request) {
         });
       }
 
-      const { action, memberId, date, id } = body;
-      const note = String(body.note || '').trim().slice(0, 500);
-      const amount = Number(body.amount);
-      if (!members.some(m => m.id === memberId) ||
-          !Number.isFinite(amount) || amount <= 0 || amount > 100000000 ||
-          !/^\d{4}-\d\d-\d\d$/.test(date || '') || !/^[\da-f-]{36}$/i.test(id || '')) {
-        return response({ error: 'กรุณากรอกผู้ส่ง วันที่ และยอดเงินให้ถูกต้อง' }, 400);
-      }
-
-      project.pending ||= [];
-      if (project.pending.some(item => item.id === id) ||
-          project.expenses?.some(item => item.guestRequestId === id) ||
-          project.settlements?.some(item => item.guestRequestId === id) ||
-          project.travelPlan?.fundContributions?.some(item => item.collectionRequestId === id)) {
-        return response({ ok: true });
-      }
-      if (project.pending.length >= 100) return response({ error: 'คิวเต็ม กรุณาแจ้งเจ้าของโปรเจกต์' }, 409);
-      const item = { id, date, amount, note, submitterId: memberId, createdAt: new Date().toISOString() };
-      if (action === 'expense' && project.status === 'active') {
-        const name = String(body.name || '').trim().slice(0, 120);
-        const participantIds = [...new Set(Array.isArray(body.participantIds) ? body.participantIds : [])];
-        const image = typeof body.image === 'string' ? body.image : '';
-        if (!name || !participantIds.length || !participantIds.every(value => members.some(m => m.id === value)) ||
-            image.length > 250000 || !/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(image)) {
-          return response({ error: 'กรุณาระบุรายการ ผู้ร่วมหาร และแนบรูปหลักฐาน' }, 400);
+      if (body.action === 'supply') {
+        const suggestion = readSupplySuggestion(body, members);
+        if (!suggestion) return response({ error: 'กรุณาเลือกชื่อ ระบุหมวดและชื่อของที่จะเตรียม' }, 400);
+        project.supplySuggestions ||= [];
+        if (project.supplySuggestions.some(item => item.id === suggestion.id)) {
+          return response({ ok: true, supplies: shareSupplySuggestions(project) });
         }
-        Object.assign(item, { name, payerId: memberId, participantIds, images: [image] });
-      } else if (action === 'collection' && project.status === 'active') {
-        const round = (project.fundCollections || []).find(entry => entry.id === body.collectionId && !entry.closed);
-        const cents = Math.round(amount * 100);
-        const allocations = round && allocateCollection(project, round, memberId, body.together === true, cents);
-        const slip = typeof body.image === 'string' ? body.image : '';
-        if (!allocations) return response({ error: 'ยอดเกินยอดที่ยังส่งได้ หรือรอบนี้ปิดแล้ว กรุณาโหลดข้อมูลล่าสุด' }, 409);
-        if (slip.length > 250000 || !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(slip)) {
-          return response({ error: 'กรุณาแนบรูปสลิปกองกลาง' }, 400);
-        }
-        if (!collectionProofPath) {
-          const path = itineraryPrefix(claims.householdId, project.id) + randomUUID() + '.jpg';
-          const bytes = Buffer.from(slip.split(',')[1], 'base64');
-          if (bytes[0] !== 255 || bytes[1] !== 216 || bytes[2] !== 255) return response({ error: 'รูปสลิปไม่ถูกต้อง' }, 400);
-          const { error } = await admin.storage.from(itineraryBucket).upload(path, bytes, { contentType: 'image/jpeg', upsert: false });
-          if (error) throw error;
-          collectionProofPath = path;
-        }
-        Object.assign(item, { kind: 'collection', collectionId: round.id, allocations, proofPath: collectionProofPath });
-      } else if (action === 'payment' &&
-                 !(project.paymentPairs || []).some(pair => pair.includes(memberId) && pair.includes(body.toId)) && body.toId !== memberId && members.some(m => m.id === body.toId)) {
-        const method = ['transfer', 'cash', 'wallet', 'other'].includes(body.method) ? body.method : 'other';
-        const image = typeof body.image === 'string' ? body.image : '';
-        if (image.length > 250000 || !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(image)) {
-          return response({ error: 'กรุณาแนบรูปสลิปหรือหลักฐานการชำระเงิน' }, 400);
-        }
-        Object.assign(item, { kind: 'payment', toId: body.toId, method, images: [image] });
+        if (project.status !== 'active') return response({ error: 'ทริปนี้ปิดรับข้อเสนอแล้ว' }, 409);
+        if (project.supplySuggestions.length >= 200) return response({ error: 'รายการของที่ต้องเตรียมเต็มแล้ว' }, 409);
+        project.supplySuggestions.unshift(suggestion);
       } else {
-        return response({ error: 'รายการนี้ส่งไม่ได้ กรุณาตรวจสอบสถานะโปรเจกต์และผู้รับเงิน' }, 400);
+        const { action, memberId, date, id } = body;
+        const note = String(body.note || '').trim().slice(0, 500);
+        const amount = Number(body.amount);
+        if (!members.some(m => m.id === memberId) ||
+            !Number.isFinite(amount) || amount <= 0 || amount > 100000000 ||
+            !/^\d{4}-\d\d-\d\d$/.test(date || '') || !/^[\da-f-]{36}$/i.test(id || '')) {
+          return response({ error: 'กรุณากรอกผู้ส่ง วันที่ และยอดเงินให้ถูกต้อง' }, 400);
+        }
+
+        project.pending ||= [];
+        if (project.pending.some(item => item.id === id) ||
+            project.expenses?.some(item => item.guestRequestId === id) ||
+            project.settlements?.some(item => item.guestRequestId === id) ||
+            project.travelPlan?.fundContributions?.some(item => item.collectionRequestId === id)) {
+          return response({ ok: true });
+        }
+        if (project.pending.length >= 100) return response({ error: 'คิวเต็ม กรุณาแจ้งเจ้าของโปรเจกต์' }, 409);
+        const item = { id, date, amount, note, submitterId: memberId, createdAt: new Date().toISOString() };
+        if (action === 'expense' && project.status === 'active') {
+          const name = String(body.name || '').trim().slice(0, 120);
+          const participantIds = [...new Set(Array.isArray(body.participantIds) ? body.participantIds : [])];
+          const image = typeof body.image === 'string' ? body.image : '';
+          if (!name || !participantIds.length || !participantIds.every(value => members.some(m => m.id === value)) ||
+              image.length > 250000 || !/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(image)) {
+            return response({ error: 'กรุณาระบุรายการ ผู้ร่วมหาร และแนบรูปหลักฐาน' }, 400);
+          }
+          Object.assign(item, { name, payerId: memberId, participantIds, images: [image] });
+        } else if (action === 'collection' && project.status === 'active') {
+          const round = (project.fundCollections || []).find(entry => entry.id === body.collectionId && !entry.closed);
+          const cents = Math.round(amount * 100);
+          const allocations = round && allocateCollection(project, round, memberId, body.together === true, cents);
+          const slip = typeof body.image === 'string' ? body.image : '';
+          if (!allocations) return response({ error: 'ยอดเกินยอดที่ยังส่งได้ หรือรอบนี้ปิดแล้ว กรุณาโหลดข้อมูลล่าสุด' }, 409);
+          if (slip.length > 250000 || !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(slip)) {
+            return response({ error: 'กรุณาแนบรูปสลิปกองกลาง' }, 400);
+          }
+          if (!collectionProofPath) {
+            const path = itineraryPrefix(claims.householdId, project.id) + randomUUID() + '.jpg';
+            const bytes = Buffer.from(slip.split(',')[1], 'base64');
+            if (bytes[0] !== 255 || bytes[1] !== 216 || bytes[2] !== 255) return response({ error: 'รูปสลิปไม่ถูกต้อง' }, 400);
+            const { error } = await admin.storage.from(itineraryBucket).upload(path, bytes, { contentType: 'image/jpeg', upsert: false });
+            if (error) throw error;
+            collectionProofPath = path;
+          }
+          Object.assign(item, { kind: 'collection', collectionId: round.id, allocations, proofPath: collectionProofPath });
+        } else if (action === 'payment' &&
+                   !(project.paymentPairs || []).some(pair => pair.includes(memberId) && pair.includes(body.toId)) && body.toId !== memberId && members.some(m => m.id === body.toId)) {
+          const method = ['transfer', 'cash', 'wallet', 'other'].includes(body.method) ? body.method : 'other';
+          const image = typeof body.image === 'string' ? body.image : '';
+          if (image.length > 250000 || !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(image)) {
+            return response({ error: 'กรุณาแนบรูปสลิปหรือหลักฐานการชำระเงิน' }, 400);
+          }
+          Object.assign(item, { kind: 'payment', toId: body.toId, method, images: [image] });
+        } else {
+          return response({ error: 'รายการนี้ส่งไม่ได้ กรุณาตรวจสอบสถานะโปรเจกต์และผู้รับเงิน' }, 400);
+        }
+        project.pending.unshift(item);
       }
-      project.pending.unshift(item);
       if (Buffer.byteLength(JSON.stringify(data.state)) > 8 * 1024 * 1024) {
         return response({ error: 'พื้นที่โปรเจกต์เต็ม กรุณาแจ้งเจ้าของโปรเจกต์' }, 413);
       }
@@ -219,7 +233,8 @@ export async function POST(request) {
         .update({ state: data.state }).eq('household_id', claims.householdId)
         .eq('version', data.version).select('version').maybeSingle();
       if (error) throw error;
-      if (saved) return response({ ok: true });
+      if (saved) return response(body.action === 'supply'
+        ? { ok: true, supplies: shareSupplySuggestions(project) } : { ok: true });
     }
     return response({ error: 'มีการแก้ไขพร้อมกัน กรุณาลองส่งอีกครั้ง' }, 409);
   } catch (error) {

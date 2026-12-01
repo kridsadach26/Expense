@@ -83,6 +83,7 @@ export async function PUT(request) {
         if (project.owner === profile.display_name) continue;
         const protectedFields = item => ({
           pending: item?.pending || [],
+          supplies: item?.supplySuggestions || [],
           collections: item?.fundCollections || [],
           confirmedCollections: (item?.travelPlan?.fundContributions || []).filter(row => row.collectionRequestId),
           itinerary: item?.sharedItinerary || null,

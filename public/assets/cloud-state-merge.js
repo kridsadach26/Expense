@@ -7,6 +7,8 @@
   function merge(base, local, remote, path) {
     if (equal(local, base)) return remote;
     if (equal(remote, base) || equal(local, remote)) return local;
+    // Older trips have no checklist until the first suggestion arrives.
+    if (path.length === 3 && path[0] === 'projects' && path[2] === 'supplySuggestions' && base === absent) base = [];
     if (Array.isArray(base) && Array.isArray(local) && Array.isArray(remote)) {
       const indexes = [base, local, remote].map(index);
       if (indexes.some((map, i) => map.size !== [base, local, remote][i].length ||
@@ -36,7 +38,7 @@
         const members = index(merged.members || []);
         const removedMember = (base.members || []).some(member => !members.has(member.id));
         if (removedMember && !equal(local.members, remote.members)) {
-          const referenceKeys = ['expenses', 'pending', 'settlements', 'travelPlan', 'fundCollections', 'paymentPairs'];
+          const referenceKeys = ['expenses', 'pending', 'settlements', 'travelPlan', 'fundCollections', 'paymentPairs', 'supplySuggestions'];
           const changedTogether = referenceKeys.some(key => !equal(base[key], merged[key]));
           if (changedTogether) throw new Error('รายชื่อสมาชิกและรายการทริปเปลี่ยนพร้อมกัน');
         }

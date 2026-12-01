@@ -1294,6 +1294,7 @@ function renderProjectDetail(){
   renderProjectSettlementHistory();
   renderProjectSettlementHeadline();
   renderProjectPending();
+  if(!$('projectTabSupplies').classList.contains('hidden'))renderTripSupplies(p);
   if(!$('projectTabReport').classList.contains('hidden'))renderTripReport();
   if(!$('projectTabCollections').classList.contains('hidden'))renderTripCollections();
 }
@@ -1314,11 +1315,45 @@ function selectProjectTab(name){
   const panel=$('projectTab'+name.charAt(0).toUpperCase()+name.slice(1));
   document.querySelectorAll('.project-tab-panel').forEach(item=>item.classList.toggle('hidden',item!==panel));
   if(name==='travel')renderTripPlanner();
+  if(name==='supplies'){renderTripSupplies(projectById());refreshProjectInbox();}
   if(name==='pending')refreshProjectInbox();
   if(name==='report'){renderTripReport();refreshProjectInbox();}
   if(name==='collections'){renderTripCollections();refreshProjectInbox();}
 }
 document.querySelectorAll('[data-project-tab]').forEach(button=>button.addEventListener('click',()=>selectProjectTab(button.dataset.projectTab)));
+
+function renderTripSupplies(project){
+  if(!project)return;
+  const categories=[['buy','ของที่ต้องซื้อ'],['ingredient','วัตถุดิบทำอาหาร'],['bring','ของที่จะเอาไป']];
+  const states=[['proposed','เสนอแล้ว'],['accepted','ตกลงเตรียม'],['ready','พร้อมแล้ว'],['declined','ไม่เลือก']];
+  const supplies=project.supplySuggestions||[];
+  const owner=project.owner===activeUser&&project.status!=='cancelled';
+  const list=$('tripSuppliesList');
+  list.innerHTML=categories.map(([key,label])=>{
+    const items=supplies.filter(item=>item.category===key);
+    const rows=items.map(item=>{
+      const name=escapeHtml(item.name);
+      const author=escapeHtml(project.members?.find(member=>member.id===item.memberId)?.name||'สมาชิกเดิม');
+      const state=states.find(([key])=>key===item.status)||states[0];
+      const control=owner
+        ? `<select data-supply-id="${escapeHtml(item.id)}" aria-label="สถานะ ${name}">${states.map(([key,label])=>`<option value="${key}" ${key===state[0]?'selected':''}>${label}</option>`).join('')}</select>`
+        : `<span class="trip-supply-state">${state[1]}</span>`;
+      return `<article class="trip-supply"><strong>${name}</strong>${control}<div class="muted full">${item.quantity?escapeHtml(item.quantity)+' · ':''}เสนอโดย ${author}</div>${item.note?`<p class="full">${escapeHtml(item.note)}</p>`:''}</article>`;
+    }).join('');
+    return `<section class="card"><h3>${label}</h3>${rows||'<p class="muted">ยังไม่มีรายการ</p>'}</section>`;
+  }).join('');
+  list.querySelectorAll('[data-supply-id]').forEach(select=>{
+    select.onchange=()=>{
+      const current=projectById();
+      const item=current?.id===project.id&&current.owner===activeUser&&current.status!=='cancelled'
+        ? current.supplySuggestions?.find(item=>item.id===select.dataset.supplyId) : null;
+      if(!item||!states.some(([key])=>key===select.value))return;
+      item.status=select.value;
+      saveProjects();
+      showToast('อัปเดตสถานะของที่ต้องเตรียมแล้ว');
+    };
+  });
+}
 
 const TRIP_CATEGORIES=[
   ['flight','✈️ เที่ยวบิน'],['hotel','🏨 ที่พัก'],['transport','🚆 การเดินทาง'],['food','🍜 อาหาร'],
