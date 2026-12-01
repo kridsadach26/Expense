@@ -98,6 +98,7 @@ function renderOverview(project) {
     element('fundSection').hidden = false;
     metric('fundMetrics', 'รับเข้ากองกลาง', money(view.fund.received));
     metric('fundMetrics', 'ใช้จากกองกลาง', money(view.fund.spent));
+    if (view.fund.reimbursed) metric('fundMetrics', 'คืนเงินจากกองกลาง (รวมในยอดใช้)', money(view.fund.reimbursed));
     metric('fundMetrics', 'กองกลางคงเหลือ', money(view.fund.balance));
     element('fundHolder').textContent = 'ผู้ถือเงินกองกลาง ' + view.fund.holder;
   }
@@ -344,7 +345,9 @@ function openExpenseProof(expense, money) {
   previous.onclick = () => { if (index > 0) { index--; load(); } };
   next.onclick = () => { if (index + 1 < expense.proofCount) { index++; load(); } };
   document.getElementById('proofSummary').textContent = [
-    money(expense.value), guestDate(expense.date), expense.categoryPath?.join(' › '), expense.central ? 'จ่ายจากกองกลาง' : 'ผู้จ่าย ' + expense.payer
+    money(expense.value), guestDate(expense.date), expense.categoryPath?.join(' › '), expense.central ? 'จ่ายจากกองกลาง' : 'ผู้จ่าย ' + expense.payer,
+    expense.reimbursed ? 'คืนจากกองกลางแล้ว ' + money(expense.reimbursed) : '',
+    expense.reimbursed ? 'เหลือสำรองจ่าย ' + money(Math.max(0, expense.value - expense.reimbursed)) : ''
   ].filter(Boolean).join(' · ');
   const hasProof = Boolean(expense.id && expense.proofCount);
   previous.hidden = next.hidden = !hasProof || expense.proofCount < 2;

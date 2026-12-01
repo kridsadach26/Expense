@@ -1,3 +1,5 @@
+import { recordTripReimbursement } from '@/lib/project-reimbursement-edit.mjs';
+import { expenseReimbursements } from '@/public/assets/trip-reimbursements.mjs';
 import { applyExpenseChange } from '@/lib/project-expense-edits.mjs';
 import { collectionEditsPreservePayments } from '@/public/assets/trip-collections.mjs';
 import { isDeepStrictEqual } from 'node:util';
@@ -80,6 +82,20 @@ export async function PUT(request) {
         if (next && !collectionEditsPreservePayments(project, next.fundCollections || [])) {
           return NextResponse.json({ error: 'รอบหรือสมาชิกที่มีการชำระแล้วหรือรอตรวจไม่สามารถแก้ยอดหรือลบได้' }, { status: 409 });
         }
+        if (next) {
+          const reimbursedExpenses = trip => (trip.expenses || [])
+            .filter(expense => expenseReimbursements(expense).length)
+            .map(({ id, payerId, fundSource, amount, baseAmount, exchangeRate, currency, reimbursements }) =>
+              ({ id, payerId, fundSource, amount, baseAmount, exchangeRate, currency, reimbursements }))
+            .sort((a, b) => a.id.localeCompare(b.id));
+          const records = reimbursedExpenses(project);
+          const members = new Set((next.members || []).map(member => member.id));
+          if (!isDeepStrictEqual(records, reimbursedExpenses(next)) ||
+              records.some(expense => !members.has(expense.payerId) ||
+                expense.reimbursements.some(record => !members.has(record.holderId)))) {
+            return NextResponse.json({ error: 'รายการที่คืนจากกองกลางแล้วต้องเก็บยอด ผู้จ่าย และประวัติการคืนไว้' }, { status: 409 });
+          }
+        }
         if (project.owner === profile.display_name) continue;
         const protectedFields = item => ({
           pending: item?.pending || [],
@@ -132,7 +148,18 @@ export async function PATCH(request) {
     if (!project || project.owner !== profile.display_name || project.status !== 'active') {
       return NextResponse.json({ error: 'เจ้าของทริปที่กำลังดำเนินการเท่านั้นที่แก้รายการได้' }, { status: 403 });
     }
-    const change = applyExpenseChange(project, body.action, body);
+    let change;
+    if (body.action === 'reimburse-expense') {
+      const result = recordTripReimbursement(project, body);
+      if (result.error) return NextResponse.json({ error: result.error }, { status: result.status });
+      change = result.data;
+      if (result.replay) return NextResponse.json({ ...change, version: Number(current.version) });
+      if (Buffer.byteLength(JSON.stringify(current.state)) > 8 * 1024 * 1024) {
+        return NextResponse.json({ error: 'พื้นที่ข้อมูลเต็ม กรุณาลดขนาดรูปสลิป' }, { status: 413 });
+      }
+    } else {
+      change = applyExpenseChange(project, body.action, body);
+    }
     if (!change) return NextResponse.json({ error: 'ตรวจรายชื่อคนหารและยอดแบ่ง แล้วลองใหม่' }, { status: 400 });
     const { data: saved, error } = await table.update({ state: current.state, updated_by_profile_id: profile.id })
       .eq('household_id', key).eq('version', current.version).select('version').maybeSingle();

@@ -51,3 +51,10 @@
 .trip-supply select { width:auto; max-width:100%; }
 .trip-supply-state { font-size:.85rem; color:#275748; background:#edf5ef; border-radius:8px; padding:3px 8px; }
 @media(max-width:1000px) { .trip-supplies-grid { grid-template-columns:1fr; } }
+
+.trip-reimbursement-card { margin:16px 0; padding:14px; border:1px solid #bcd7cc; border-radius:12px; background:#f2f8f4; }
+.trip-reimbursement-card h3 { margin-top:0; }
+.trip-reimbursement-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; margin-bottom:12px; }
+.trip-reimbursement-form fieldset { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:12px; border:0; padding:0; margin:12px 0; }
+.trip-reimbursement-form label input { display:block; width:100%; }
+.trip-reimbursement-form .full { grid-column:1/-1; }

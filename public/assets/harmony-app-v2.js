@@ -436,6 +436,7 @@ async function bootstrapCloudState(){
   const legacy=cloudStateSnapshot();
   let cacheRendered=false;
   try{
+    tripReimbursements=await import('/assets/trip-reimbursements.mjs?v=2.7.7');
     const cached=await Promise.race([readCloudCache(),new Promise(resolve=>setTimeout(()=>resolve(null),1200))]);
     if(cached?.state){
       applyCloudState(cached.state);
@@ -1507,14 +1508,24 @@ function saveTripFundContribution(){
   finally{if(saveBtn){saveBtn.disabled=false;saveBtn.textContent='บันทึกรับเงิน'}}
 }
 function deleteTripFundContribution(id){const p=projectById();if(!p)return;if(p.travelPlan?.fundContributions?.find(item=>item.id===id)?.collectionRequestId)return alert('รายการจากรอบเก็บเงินเปิดดูได้จากปุ่มดูสลิป');if(!confirm('ลบรายการรับเงินกองกลางนี้หรือไม่?'))return;const t=ensureTravelPlan(p);t.fundContributions=t.fundContributions.filter(x=>x.id!==id);saveProjects();renderTripPlanner()}
+let tripReimbursements;
+
 function tripFundSummary(p,t){
-  const contributions=t.fundContributions||[],centralExpenses=tripCentralExpenses(p),total=contributions.reduce((sum,item)=>sum+tripContributionBaseAmount(item),0),spent=centralExpenses.reduce((sum,item)=>sum+expenseBaseAmount(item),0);
+  const contributions=t.fundContributions||[],centralExpenses=tripCentralExpenses(p);
+  const total=contributions.reduce((sum,item)=>sum+tripContributionBaseAmount(item),0);
+  const covered=(p.expenses||[]).map(expense=>({expense,base:expenseBaseAmount(expense),reimbursed:tripReimbursements.reimbursementTotal(expense)}));
+  const reimbursed=covered.reduce((sum,item)=>sum+item.reimbursed,0);
+  const spent=centralExpenses.reduce((sum,item)=>sum+expenseBaseAmount(item),0)+reimbursed;
   const members=(p.members||[]).map(member=>{
     const contributed=contributions.filter(item=>item.contributorId===member.id).reduce((sum,item)=>sum+tripContributionBaseAmount(item),0);
-    const responsible=centralExpenses.reduce((sum,expense)=>sum+(expense.shares||[]).filter(share=>share.memberId===member.id).reduce((x,share)=>x+Number(share.amount||0),0),0);
-    return {member,contributed,responsible,net:contributed-responsible};
+    const responsible=covered.reduce((sum,{expense,base,reimbursed})=>{
+      const ratio=expense.fundSource==='central'?1:base>0?Math.min(1,reimbursed/base):0;
+      return sum+(expense.shares||[]).filter(share=>share.memberId===member.id)
+        .reduce((value,share)=>value+Number(share.amount||0)*ratio,0);
+    },0);
+    return {member,contributed,responsible};
   });
-  return {contributions,centralExpenses,total,spent,balance:total-spent,members};
+  return {contributions,total,spent,reimbursed,balance:total-spent,members};
 }
 function renderTripFund(p,t){
   const summary=tripFundSummary(p,t),holderId=defaultTripFundHolderId(p,t),holderName=tripMemberName(p,holderId);
@@ -1828,7 +1839,7 @@ function addProjectMember(){
   p.members.push({id:newId(),name,active:true});$('newMemberName').value='';commitTripMemberChange();
 }
 function memberHasFinancialHistory(p,memberId){
-  const approved=(p.expenses||[]).some(e=>e.payerId===memberId || (e.shares||[]).some(s=>s.memberId===memberId));
+  const approved=(p.expenses||[]).some(e=>e.payerId===memberId || (e.shares||[]).some(s=>s.memberId===memberId) || tripReimbursements.expenseReimbursements(e).some(item=>item.holderId===memberId));
   const settled=(p.settlements||[]).some(s=>s.fromId===memberId||s.toId===memberId);
   const travel=p.travelPlan&&(
     (p.travelPlan.fundContributions||[]).some(item=>item.contributorId===memberId||item.receivedById===memberId)||
@@ -2096,6 +2107,10 @@ function openProjectExpenseDetail(id){
   if(!expense)return;
   const memberName=id=>escapeHtml(project.members.find(member=>member.id===id)?.name||'—');
   const images=(Array.isArray(expense.images)?expense.images:[]).filter(isSafeTripImage);
+  const reimbursements=tripReimbursements.expenseReimbursements(expense);
+  const limit=project.owner===activeUser&&project.status==='active'&&(project.travelPlan||project.type==='international_trip')
+    ? tripReimbursements.reimbursementLimit(project,expense) : null;
+  const returned=tripReimbursements.reimbursementTotal(expense);
   $('detailBody').innerHTML=`
     <h2>${escapeHtml(expense.name||'ค่าใช้จ่าย')}</h2>
     <p><strong>${projectCurrency({currency:expense.currency||project.currency},expense.amount)}</strong> · ${escapeHtml(expense.date||'')}</p>
@@ -2103,14 +2118,95 @@ function openProjectExpenseDetail(id){
     ${expense.note?`<p>${escapeHtml(expense.note)}</p>`:''}
     ${expense.shares?.length?`<h3>การแบ่งยอด</h3><table><tbody>${expense.shares.map(share=>`<tr><td>${memberName(share.memberId)}</td><td>${projectCurrency(project,share.amount)}</td></tr>`).join('')}</tbody></table>`:''}
     ${project.owner===activeUser&&project.status==='active'?'<button type="button" class="btn btn-light" id="editTripExpenseSplit">แก้คนหาร</button>':''}
+    ${limit||reimbursements.length?`<section class="trip-reimbursement-card">
+      <h3>คืนจากกองกลาง</h3>
+      <p>คืนแล้ว <strong>${projectCurrency(project,returned)}</strong> · เหลือสำรองจ่าย <strong>${projectCurrency(project,Math.max(0,expenseBaseAmount(expense)-returned))}</strong></p>
+      ${reimbursements.map((record,index)=>`<div class="trip-reimbursement-row"><span>${escapeHtml(record.date)} · ${memberName(record.holderId)} · <strong>${projectCurrency(project,record.cents/100)}</strong></span><button type="button" class="btn btn-light" data-reimbursement-proof="${index}">ดูสลิปคืนเงิน</button></div>`).join('')}
+      ${limit?.maxCents?'<button type="button" class="btn btn-primary" id="openTripReimbursement">คืนจากกองกลาง</button>':limit?.outstanding?'<p class="muted">เงินที่ผู้ถือกองกลางมีไม่พอสำหรับบันทึกคืน</p>':''}
+    </section>`:''}
     <h3>สลิป / หลักฐาน</h3>
     <div class="bill-grid">${images.length?images.map((src,index)=>`<button type="button" class="btn btn-light project-proof-image" data-proof-index="${index}"><img src="${escapeHtml(src)}" alt="เปิดรูปหลักฐาน ${index+1}"></button>`).join(''):'<div class="muted">ไม่มีรูปแนบ</div>'}</div>`;
   $('detailBody').querySelectorAll('[data-proof-index]').forEach(button=>{
     button.addEventListener('click',()=>openTripImage(images[Number(button.dataset.proofIndex)]));
   });
+  $('detailBody').querySelectorAll('[data-reimbursement-proof]').forEach(button=>{
+    const record=reimbursements[Number(button.dataset.reimbursementProof)];
+    button.onclick=()=>openTripImage(record.image);
+  });
+  $('openTripReimbursement')?.addEventListener('click',()=>openTripReimbursement(project,expense,limit));
   $('editTripExpenseSplit')?.addEventListener('click',()=>openTripSplitEditor(project,expense));
   openDialogById('detailDialog');
 }
+let reimbursementEdit;
+const reimbursementForm=$('tripReimbursementForm');
+const reimbursementSubmit=reimbursementForm.querySelector('[type=submit]');
+const reimbursementClose=$('tripReimbursementDialog').querySelector('[data-close-reimbursement]');
+function openTripReimbursement(project,expense,limit){
+  reimbursementEdit={projectId:project.id,expenseId:expense.id,requestId:newId(),holderId:limit.holderId};
+  reimbursementForm.reset();
+  reimbursementForm.elements.date.value=today();
+  showReimbursementLimit(project,expense,limit);
+  $('tripReimbursementStatus').textContent='';
+  closeDialogById('detailDialog');
+  openDialogById('tripReimbursementDialog');
+}
+function showReimbursementLimit(project,expense,limit){
+  const max=(limit.maxCents/100).toFixed(2);
+  reimbursementForm.elements.amount.max=max;
+  if(!reimbursementForm.elements.amount.value)reimbursementForm.elements.amount.value=max;
+  $('tripReimbursementContext').textContent=
+    `${expense.name||'ค่าใช้จ่าย'} · ${tripMemberName(project,limit.holderId)} คืนให้ ${tripMemberName(project,expense.payerId)} · บันทึกได้สูงสุด ${projectCurrency(project,limit.maxCents/100)}`;
+}
+reimbursementClose.onclick=()=>{
+  closeDialogById('tripReimbursementDialog');
+  if(projectById()?.id===reimbursementEdit?.projectId)openProjectExpenseDetail(reimbursementEdit.expenseId);
+};
+$('tripReimbursementDialog').addEventListener('cancel',event=>{
+  event.preventDefault();
+  if(!reimbursementSubmit.disabled)reimbursementClose.click();
+});
+reimbursementForm.addEventListener('submit',async event=>{
+  event.preventDefault();
+  const project=projectById(),edit=reimbursementEdit,fields=reimbursementForm.elements;
+  if(reimbursementSubmit.disabled||!edit||project?.id!==edit.projectId)return;
+  const status=$('tripReimbursementStatus');
+  const cents=Math.round(Number(fields.amount.value)*100),date=fields.date.value,file=fields.proof.files[0];
+  const fieldset=reimbursementForm.querySelector('fieldset');
+  reimbursementSubmit.disabled=reimbursementClose.disabled=fieldset.disabled=true;
+  status.textContent='กำลังบันทึก…';
+  const showSaved=()=>{
+    showToast('บันทึกคืนจากกองกลางแล้ว');
+    closeDialogById('tripReimbursementDialog');
+    if(projectById()?.id===edit.projectId){
+      renderProjectDetail();
+      openProjectExpenseDetail(edit.expenseId);
+    }
+  };
+  try{
+    const image=await compressImage(file,1000,.75,170000);
+    await saveTripExpenseChange(project,{action:'reimburse-expense',id:edit.expenseId,requestId:edit.requestId,
+      holderId:edit.holderId,cents,date,image},(data,target)=>{
+      const expense=target.expenses?.find(item=>item.id===edit.expenseId);
+      if(!expense)return;
+      const records=tripReimbursements.expenseReimbursements(expense);
+      if(!records.some(item=>item.id===data.reimbursement.id))expense.reimbursements=[...records,data.reimbursement];
+    });
+    showSaved();
+  }catch(error){
+    const current=projectById();
+    const expense=current?.id===edit.projectId&&current.expenses?.find(item=>item.id===edit.expenseId);
+    if(expense&&tripReimbursements.expenseReimbursements(expense).some(item=>item.id===edit.requestId)){
+      showSaved();
+    }else{
+      const limit=expense&&tripReimbursements.reimbursementLimit(current,expense);
+      const sameHolder=limit?.holderId===edit.holderId;
+      if(sameHolder)showReimbursementLimit(current,expense,limit);
+      status.textContent=limit&&!sameHolder?'ผู้ถือกองกลางเปลี่ยนแล้ว กรุณาเปิดรายละเอียดใหม่':error.message;
+    }
+  }finally{
+    reimbursementSubmit.disabled=reimbursementClose.disabled=fieldset.disabled=false;
+  }
+});
 let tripSplitEdit;
 function openTripSplitEditor(project,expense){
   tripSplitEdit={projectId:project.id,expenseId:expense.id};
@@ -2193,6 +2289,7 @@ async function saveTripExpenseChange(project,body,apply){
 function deleteProjectExpense(id){
   const p=projectById();
   if(p.status!=='active')return alert('โปรเจกต์นี้ไม่อยู่ในสถานะใช้งาน');
+  if(tripReimbursements.expenseReimbursements(p.expenses.find(item=>item.id===id)).length)return alert('รายการนี้มีประวัติคืนจากกองกลางแล้ว');
   if(!confirm('ลบรายการนี้หรือไม่?'))return;
   p.expenses=p.expenses.filter(e=>e.id!==id);saveProjects();renderProjectDetail();
 }
@@ -2234,6 +2331,11 @@ function calculateProjectBalances(p){
       const custodianId=e.payerId||defaultTripFundHolderId(p,t);
       if(map[custodianId])map[custodianId].centralCustody-=base;
     }else if(map[e.payerId])map[e.payerId].personalPaid+=base;
+    for(const record of tripReimbursements.expenseReimbursements(e)){
+      const value=record.cents/100;
+      if(map[e.payerId])map[e.payerId].personalPaid-=value;
+      if(map[record.holderId])map[record.holderId].centralCustody-=value;
+    }
   });
 
   if(isTrip){
@@ -2347,8 +2449,11 @@ function renderTripReport(){
     ${Math.abs(report.difference)>0.01?`<p class="notice">ยอดรวมของสมาชิกต่างกัน ${money(Math.abs(report.difference))} กรุณาตรวจรายการแบ่งยอดก่อนใช้รายงานเคลียร์ทริป</p>`:''}
     ${table('ใครต้องโอนคืนใคร',['ผู้จ่าย','ผู้รับ','ยอดคงค้าง'],report.transfers.map(item=>[text(item.from),text(item.to),money(item.amount)]),'ไม่มีรายการที่ต้องโอนคืน')}
     ${table('ค่าใช้จ่ายแยกตามหมวด',['หมวด','จำนวนรายการ','ยอดรวม'],report.categories.map(item=>[text(item.name),item.count,money(item.value)]),'ยังไม่มีค่าใช้จ่าย')}
-    ${fund?table('เงินกองกลาง',['รับเข้า','ใช้จากกองกลาง','คงเหลือ'],[[money(fund.total),money(fund.spent),money(fund.balance)]],''):''}
-    ${table('ยอดที่สมาชิกสำรองจ่าย',['สมาชิก','สำรองจ่ายส่วนตัว','ส่งเข้ากองกลาง','ส่วนที่รับผิดชอบ'],report.members.map(item=>[text(item.member.name),money(item.personalPaid),money(item.centralContributed),money(item.owed)]),'ยังไม่มีสมาชิก')}
+    ${fund?table('เงินกองกลาง',['รับเข้า','ใช้จากกองกลาง','คืนจากกองกลาง (รวมในยอดใช้)','คงเหลือ'],[[money(fund.total),money(fund.spent),money(fund.reimbursed),money(fund.balance)]],''):''}
+    ${fund?.reimbursed?table('ประวัติคืนจากกองกลาง',['วันที่','รายการ','ผู้คืน','ผู้รับ','ยอดคืน'],report.expenses.flatMap(expense=>tripReimbursements.expenseReimbursements(expense).map(record=>[
+      text(record.date),text(expense.name),text(tripMemberName(project,record.holderId)),text(tripMemberName(project,expense.payerId)),money(record.cents/100)
+    ])),''):''}
+    ${table('ยอดที่สมาชิกสำรองจ่าย',['สมาชิก','สำรองจ่ายส่วนตัวคงเหลือ','ส่งเข้ากองกลาง','ส่วนที่รับผิดชอบ'],report.members.map(item=>[text(item.member.name),money(item.personalPaid),money(item.centralContributed),money(item.owed)]),'ยังไม่มีสมาชิก')}
     ${table('รายการค่าใช้จ่ายทั้งหมด',['วันที่','รายการ','ผู้จ่าย / แหล่งเงิน','ยอดในสกุลหลัก'],report.expenses.map(item=>[text(item.date),text(item.name),text(item.fundSource==='central'?'เงินกองกลาง':projectSettlementMemberName(project,item.payerId)),money(expenseBaseAmount(item))]),'ยังไม่มีค่าใช้จ่าย')}
     ${table('รายการที่โอนแล้ว',['วันที่','ผู้จ่าย','ผู้รับ','ยอดชำระ'],report.payments.map(item=>[text(item.date),text(projectSettlementGroupName(project,item.fromId,item.fromName)),text(projectSettlementGroupName(project,item.toId,item.toName)),money(Number(item.amount))]),'ยังไม่มีประวัติการชำระ')}
   `;
