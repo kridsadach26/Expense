@@ -1,3 +1,4 @@
+import { createProjectExpense, rememberProjectExpense } from '@/lib/project-expense-create.mjs';
 import { recordTripReimbursement } from '@/lib/project-reimbursement-edit.mjs';
 import { expenseReimbursements } from '@/public/assets/trip-reimbursements.mjs';
 import { applyExpenseChange } from '@/lib/project-expense-edits.mjs';
@@ -145,22 +146,28 @@ export async function PATCH(request) {
       return NextResponse.json({ error: 'ข้อมูลมีการเปลี่ยนแปลง โหลดรายการล่าสุดแล้วลองอีกครั้ง' }, { status: 409 });
     }
     const project = current.state.projects?.find(item => item.id === body.projectId);
-    if (!project || project.owner !== profile.display_name || project.status !== 'active') {
+    if (!project || project.status !== 'active' || (body.action !== 'create-expense' && project.owner !== profile.display_name)) {
       return NextResponse.json({ error: 'เจ้าของทริปที่กำลังดำเนินการเท่านั้นที่แก้รายการได้' }, { status: 403 });
     }
     let change;
-    if (body.action === 'reimburse-expense') {
+    if (body.action === 'create-expense') {
+      const result = createProjectExpense(project, body.expense, profile.display_name);
+      if (!result) return NextResponse.json({ error: 'ตรวจคนจ่าย คนหาร แหล่งเงิน และรูปหลักฐาน แล้วลองอีกครั้ง' }, { status: 400 });
+      change = { expense: result.expense };
+      if (result.replay) return NextResponse.json({ ...change, version: Number(current.version) });
+      Object.assign(change, rememberProjectExpense(current.state, result.expense));
+    } else if (body.action === 'reimburse-expense') {
       const result = recordTripReimbursement(project, body);
       if (result.error) return NextResponse.json({ error: result.error }, { status: result.status });
       change = result.data;
       if (result.replay) return NextResponse.json({ ...change, version: Number(current.version) });
-      if (Buffer.byteLength(JSON.stringify(current.state)) > 8 * 1024 * 1024) {
-        return NextResponse.json({ error: 'พื้นที่ข้อมูลเต็ม กรุณาลดขนาดรูปสลิป' }, { status: 413 });
-      }
     } else {
       change = applyExpenseChange(project, body.action, body);
     }
     if (!change) return NextResponse.json({ error: 'ตรวจรายชื่อคนหารและยอดแบ่ง แล้วลองใหม่' }, { status: 400 });
+    if (Buffer.byteLength(JSON.stringify(current.state)) > 8 * 1024 * 1024) {
+      return NextResponse.json({ error: 'พื้นที่ข้อมูลเต็ม กรุณาลดขนาดรูปแนบหรือจัดการไฟล์เก่า' }, { status: 413 });
+    }
     const { data: saved, error } = await table.update({ state: current.state, updated_by_profile_id: profile.id })
       .eq('household_id', key).eq('version', current.version).select('version').maybeSingle();
     if (error) throw error;

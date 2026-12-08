@@ -915,6 +915,40 @@ async function compressImage(file,maxWidth=1600,quality=.78,maxBytes=460800){
 }
 
 
+const pulledRates=new WeakMap();
+const kbankRateLabel=quote=>quote?.source==='kbank-tt-selling'&&Number.isFinite(Date.parse(quote.fetchedAt))
+  ? 'กสิกรไทย · เรทขายเงินโอน · ดึง ' + new Intl.DateTimeFormat('th-TH',{
+    dateStyle:'short',timeStyle:'medium',timeZone:'Asia/Bangkok'
+  }).format(new Date(quote.fetchedAt)) : '';
+function savedRate(input,from,to){
+  const quote=pulledRates.get(input);
+  return quote?.from===from&&quote.to===to&&Number(input.value)===quote.rate?quote:undefined;
+}
+async function pullKBankRate(button,input,currentPair,updateHint){
+  const pair=currentPair();
+  if(!pair||pair.from===pair.to)return;
+  const initialValue=input.value;
+  button.disabled=true;
+  button.textContent='กำลังดึง…';
+  try{
+    const params=new URLSearchParams({from:pair.from,to:pair.to});
+    const {res,data}=await fetchJsonWithTimeout('/api/exchange-rate?'+params,{cache:'no-store'},10000);
+    const current=currentPair();
+    if(!current||current.from!==pair.from||current.to!==pair.to||current.context!==pair.context||input.value!==initialValue)return;
+    if(!res.ok||data.source!=='kbank-tt-selling'||!Number.isFinite(data.rate)||data.rate<=0){
+      throw new Error(data.error||'ดึงเรทกสิกรไทยไม่ได้ กรุณากรอกเรทเอง');
+    }
+    input.value=data.rate;
+    pulledRates.set(input,data);
+    updateHint();
+  }catch(error){
+    alert(error.name==='AbortError'?'ใช้เวลาดึงเรทนานเกินไป กรุณาลองใหม่หรือกรอกเรทเอง':error.message);
+  }finally{
+    button.disabled=false;
+    button.textContent='ดึงเรทกสิกร';
+  }
+}
+
 function updateEntryRateHint(){
   const from=$('entryCurrency')?.value||'THB';
   const wrap=$('entryRateWrap'),rateInput=$('entryExchangeRate'),hint=$('entryRateHint');
@@ -924,26 +958,22 @@ function updateEntryRateHint(){
   if(isTHB){rateInput.value=1;hint.textContent='บันทึกเป็นเงินบาท';return}
   const rate=Number(rateInput.value||0),amount=Number($('amount')?.value||0);
   hint.textContent=`1 ${from} = ${rate||0} THB · ยอดประมาณ ${money(amount*(rate||0))}`;
+  const label=kbankRateLabel(savedRate(rateInput,from,'THB'));
+  if(label)hint.textContent+=' · '+label;
 }
 $('entryCurrency')?.addEventListener('change',()=>{
   if($('entryCurrency').value==='THB')$('entryExchangeRate').value=1;
   else $('entryExchangeRate').value='';
+  pulledRates.delete($('entryExchangeRate'));
   updateEntryRateHint();
 });
-$('entryExchangeRate')?.addEventListener('input',updateEntryRateHint);
+$('entryExchangeRate')?.addEventListener('input',()=>{
+  pulledRates.delete($('entryExchangeRate'));
+  updateEntryRateHint();
+});
 $('amount')?.addEventListener('input',updateEntryRateHint);
-$('entryFetchRateBtn')?.addEventListener('click',async()=>{
-  const from=$('entryCurrency')?.value||'THB';
-  if(from==='THB'){$('entryExchangeRate').value=1;updateEntryRateHint();return}
-  const button=$('entryFetchRateBtn');button.disabled=true;button.textContent='กำลังดึง...';
-  try{
-    const res=await fetch(`https://api.frankfurter.dev/v2/rate/${from}/THB`);
-    if(!res.ok)throw new Error('rate unavailable');
-    const data=await res.json(),rate=Number(data.rate);
-    if(!rate)throw new Error('invalid rate');
-    $('entryExchangeRate').value=rate;updateEntryRateHint();
-  }catch(err){alert('ไม่สามารถดึงเรทอัตโนมัติได้ กรุณากรอกเรทด้วยตนเอง')}
-  finally{button.disabled=false;button.textContent='ดึงเรท'}
+$('entryFetchRateBtn')?.addEventListener('click',event=>{
+  pullKBankRate(event.currentTarget,$('entryExchangeRate'),()=>({from:$('entryCurrency').value,to:'THB',context:$('entryForm')}),updateEntryRateHint);
 });
 
 $('entryForm')?.addEventListener('submit',e=>{
@@ -977,6 +1007,7 @@ $('entryForm')?.addEventListener('submit',e=>{
     id:newId(), createdAt:new Date().toISOString(), createdBy:activeUser || $('currentUser').value,
     type:$('type').value,date:$('date').value,amount,
     currency:$('entryCurrency').value,
+    exchangeQuote:savedRate($('entryExchangeRate'),entryCurrency,'THB'),
     exchangeRate:$('entryCurrency').value==='THB'?1:Number($('entryExchangeRate').value||0),
     baseAmount:amount*($('entryCurrency').value==='THB'?1:Number($('entryExchangeRate').value||0)),
     category:categoryPath[0]||'อื่น ๆ',
@@ -1876,9 +1907,15 @@ function commitTripMemberChange(){
   renderProjects();
 }
 
+let projectExpenseRequestId;
+$('projectExpenseDialog')?.addEventListener('cancel',event=>{
+  if(event.currentTarget.querySelector('.project-expense-footer button')?.disabled)event.preventDefault();
+});
 function openProjectExpense(){
   const p=projectById(); if(!p)return;
   if(p.status!=='active')return alert(p.status==='cancelled'?'โปรเจกต์นี้ถูกยกเลิกแล้ว':'โปรเจกต์นี้ปิดแล้ว');
+  projectExpenseRequestId=newId();
+  $('projectExpenseStatus').textContent='';
   $('projectExpenseDate').value=today();$('projectExpenseAmount').value='';$('projectExpenseName').value='';$('projectExpenseNote').value='';
   if($('projectExpenseTags'))$('projectExpenseTags').value='';
   if($('projectMerchantCategoryHint'))$('projectMerchantCategoryHint').innerHTML='';
@@ -1886,8 +1923,9 @@ function openProjectExpense(){
   $('projectExpenseCurrency').innerHTML=currencyOptions(p.currency);
   $('projectExpenseCurrency').value=p.currency;
   $('projectExchangeRate').value=1;
+  pulledRates.delete($('projectExchangeRate'));
   updateExchangeHint();
-  const active=p.members.filter(m=>m.active);
+  const active=activeTripMembers(p);
   $('projectExpensePayer').innerHTML=active.map(m=>`<option value="${m.id}">${m.name}</option>`).join('');
   const travelPlan=p.type==='international_trip'||p.travelPlan?ensureTravelPlan(p):null;const holderId=travelPlan?defaultTripFundHolderId(p,travelPlan):'';
   $('projectFundSourceWrap')?.classList.toggle('hidden',!travelPlan);
@@ -1921,32 +1959,26 @@ function updateExchangeHint(){
   $('exchangeRateHint').textContent=from===p.currency
     ?`สกุลเดียวกับโปรเจกต์ เรท = 1`
     :`1 ${from} = ${rate||0} ${p.currency} · ยอดสรุปประมาณ ${projectCurrency(p,amount*rate)}`;
+  const label=kbankRateLabel(savedRate($('projectExchangeRate'),from,p.currency));
+  if(label)$('exchangeRateHint').textContent+=' · '+label;
 }
 $('projectExpenseCurrency')?.addEventListener('change',()=>{
   const p=projectById();
+  pulledRates.delete($('projectExchangeRate'));
   $('projectExchangeRate').value=$('projectExpenseCurrency').value===p.currency?1:'';
   updateExchangeHint();
   updateProjectSplitSummary();
 });
 $('projectExpenseAmount')?.addEventListener('input',()=>{updateExchangeHint();updateProjectSplitSummary();});
-$('projectExchangeRate')?.addEventListener('input',updateExchangeHint);
-$('fetchRateBtn')?.addEventListener('click',async()=>{
-  const p=projectById(),from=$('projectExpenseCurrency').value,to=p.currency;
-  if(from===to){$('projectExchangeRate').value=1;updateExchangeHint();return;}
-  $('fetchRateBtn').disabled=true;$('fetchRateBtn').textContent='กำลังดึง...';
-  try{
-    const res=await fetch(`https://api.frankfurter.dev/v2/rate/${from}/${to}`);
-    if(!res.ok)throw new Error('rate unavailable');
-    const data=await res.json();
-    const rate=Number(data.rate);
-    if(!rate)throw new Error('invalid rate');
-    $('projectExchangeRate').value=rate;
-    updateExchangeHint();
-  }catch(err){
-    alert('ไม่สามารถดึงเรทอัตโนมัติได้ กรุณากรอกเรทด้วยตนเอง');
-  }finally{
-    $('fetchRateBtn').disabled=false;$('fetchRateBtn').textContent='ดึงเรท';
-  }
+$('projectExchangeRate')?.addEventListener('input',()=>{
+  pulledRates.delete($('projectExchangeRate'));
+  updateExchangeHint();
+});
+$('fetchRateBtn')?.addEventListener('click',event=>{
+  pullKBankRate(event.currentTarget,$('projectExchangeRate'),()=>{
+    const project=projectById();
+    return project&&{from:$('projectExpenseCurrency').value,to:project.currency,context:projectExpenseRequestId};
+  },updateExchangeHint);
 });
 
 $('projectSplitMode')?.addEventListener('change',()=>{
@@ -2032,7 +2064,7 @@ async function saveProjectExpense(){
   const typedName=$('projectExpenseName')?.value.trim()||'';
   const name=typedName||categoryPath.slice().reverse().find(Boolean)||'ค่าใช้จ่ายโปรเจกต์';
   const participantIds=[...dialog.querySelectorAll('.project-participant:checked')]
-    .map(x=>x.value).filter(id=>p.members.some(m=>m.id===id&&m.active));
+    .map(x=>x.value).filter(id=>activeTripMembers(p).some(m=>m.id===id));
   if(!Number.isFinite(amount)||amount<=0)return alert('กรุณากรอกจำนวนเงินมากกว่า 0');
   if(!categoryPath.length)return alert('กรุณาเลือกหมวดหมู่');
   if(!participantIds.length)return alert('กรุณาเลือกผู้ร่วมหารอย่างน้อย 1 คน');
@@ -2056,31 +2088,51 @@ async function saveProjectExpense(){
   }
   const currency=$('projectExpenseCurrency').value;
   const exchangeRate=currency===p.currency?1:Number($('projectExchangeRate').value);
-  if(!exchangeRate||exchangeRate<=0)return alert('กรุณาระบุเรทแลกเปลี่ยน');
+  if(!Number.isFinite(exchangeRate)||exchangeRate<=0)return alert('กรุณาระบุเรทแลกเปลี่ยน');
   const saveBtn=dialog.querySelector('.project-expense-footer .btn');
   if(saveBtn?.disabled)return;
   if(saveBtn){saveBtn.disabled=true;saveBtn.textContent='กำลังบันทึก…'}
+  const status=$('projectExpenseStatus');
+  const close=dialog.querySelector('.project-expense-close');
+  close.disabled=true;
+  status.textContent='กำลังบันทึกขึ้น Cloud…';
+  const expense={
+    id:projectExpenseRequestId,date:$('projectExpenseDate').value||today(),amount,currency,exchangeRate,name,
+    categoryPath,tags,payerId,originalShares:shares,fundSource,
+    exchangeQuote:savedRate($('projectExchangeRate'),currency,p.currency),
+    note:$('projectExpenseNote').value.trim(),images:[...projectExpenseImagesData]
+  };
   try{
-    const baseAmount=amount*exchangeRate;
-    const baseShares=shares.map(s=>({memberId:s.memberId,amount:s.amount*exchangeRate}));
-    const expense={
-      id:newId(),date:$('projectExpenseDate').value||today(),amount,currency,exchangeRate,baseAmount,name,
-      category:categoryPath[0]||'อื่น ๆ',subcategory:categoryPath[1]||'',detailCategory:categoryPath[2]||'',categoryPath,tags,
-      payerId,shares:baseShares,originalShares:shares,note:$('projectExpenseNote').value.trim(),
-      fundSource,
-      images:[...projectExpenseImagesData],createdBy:activeUser||'owner',createdAt:new Date().toISOString(),source:'owner'
+    if(cloudDirty&&!cloudSaving)await saveCloudState();
+    const target=projectById(p.id);
+    if(!target)throw new Error('ไม่พบทริปนี้ในข้อมูลล่าสุด');
+    const version=cloudVersion;
+    const apply=(data,target,state)=>{
+      const expenses=target.expenses||=[];
+      if(!expenses.some(item=>item.id===data.expense.id))expenses.unshift(data.expense);
+      if(data.merchant)(state.merchantCategoryMemory||={})[data.merchant.key]=data.merchant.value;
+      if(data.addedTags?.length){
+        const library=state.tagLibrary||=[];
+        const known=new Set(library.map(tag=>tag.toLocaleLowerCase('th-TH')));
+        library.push(...data.addedTags.filter(tag=>!known.has(tag.toLocaleLowerCase('th-TH'))));
+        library.sort((a,b)=>a.localeCompare(b,'th'));
+      }
     };
-    p.expenses=Array.isArray(p.expenses)?p.expenses:[];
-    p.expenses.unshift(expense);
-    rememberMerchantCategory(name,categoryPath,tags);rememberTags(tags);
-    saveProjects();writeCloudCache(cloudStateSnapshot());
-    dialog.close();renderProjectDetail();refreshTagLibrary();renderMerchantMemory();
-    showToast('บันทึกค่าใช้จ่ายในโปรเจกต์แล้ว');
-  }catch(err){
-    console.error(err);reportRuntimeError('บันทึกค่าใช้จ่ายไม่สำเร็จ: '+(err.message||err),err);
-    alert('บันทึกไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
+    const body={action:'create-expense',expense};
+    try{await saveTripExpenseChange(target,body,apply)}
+    catch(error){
+      const current=projectById(p.id);
+      if(error.status!==409||!current||cloudVersion===version)throw error;
+      if(!current.expenses?.some(item=>item.id===expense.id))await saveTripExpenseChange(current,body,apply);
+    }
+    dialog.close();
+    renderProjectDetail();refreshTagLibrary();renderMerchantMemory();
+    showToast('บันทึกค่าใช้จ่ายขึ้น Cloud แล้ว');
+  }catch(error){
+    status.textContent=error.name==='AbortError'?'Cloud ตอบกลับช้า กดบันทึกอีกครั้งได้':error.message;
   }finally{
-    if(saveBtn){saveBtn.disabled=false;saveBtn.textContent='บันทึกค่าใช้จ่าย'}
+    close.disabled=false;
+    saveBtn.disabled=false;saveBtn.textContent='บันทึกค่าใช้จ่าย';
   }
 }
 function renderProjectExpenses(){
@@ -2124,8 +2176,10 @@ function openProjectExpenseDetail(id){
       ${reimbursements.map((record,index)=>`<div class="trip-reimbursement-row"><span>${escapeHtml(record.date)} · ${memberName(record.holderId)} · <strong>${projectCurrency(project,record.cents/100)}</strong></span><button type="button" class="btn btn-light" data-reimbursement-proof="${index}">ดูสลิปคืนเงิน</button></div>`).join('')}
       ${limit?.maxCents?'<button type="button" class="btn btn-primary" id="openTripReimbursement">คืนจากกองกลาง</button>':limit?.outstanding?'<p class="muted">เงินที่ผู้ถือกองกลางมีไม่พอสำหรับบันทึกคืน</p>':''}
     </section>`:''}
+    <p id="projectExpenseRateSource" class="muted"></p>
     <h3>สลิป / หลักฐาน</h3>
     <div class="bill-grid">${images.length?images.map((src,index)=>`<button type="button" class="btn btn-light project-proof-image" data-proof-index="${index}"><img src="${escapeHtml(src)}" alt="เปิดรูปหลักฐาน ${index+1}"></button>`).join(''):'<div class="muted">ไม่มีรูปแนบ</div>'}</div>`;
+  $('projectExpenseRateSource').textContent=kbankRateLabel(expense.exchangeQuote);
   $('detailBody').querySelectorAll('[data-proof-index]').forEach(button=>{
     button.addEventListener('click',()=>openTripImage(images[Number(button.dataset.proofIndex)]));
   });
@@ -2274,11 +2328,12 @@ async function saveTripExpenseChange(project,body,apply){
       body:JSON.stringify({...body,projectId:project.id,version:cloudVersion})
     });
     conflict=res.status===409;
-    if(!res.ok)throw new Error(data.error||'บันทึกไม่สำเร็จ');
+    if(!res.ok)throw Object.assign(new Error(data.error||(res.status===413
+      ? 'ขนาดรูปแนบรวมใหญ่เกินไป กรุณาลดจำนวนรูปแล้วลองใหม่' : 'บันทึกไม่สำเร็จ กรุณาลองอีกครั้ง')), {status:res.status});
     cloudVersion=data.version;
     const savedProject=cloudBaseline?.projects?.find(item=>item.id===project.id);
-    if(savedProject)apply(data,savedProject);
-    apply(data,project);
+    if(savedProject)apply(data,savedProject,cloudBaseline);
+    apply(data,project,cloudStateSnapshot());
     if(!cloudDirty)writeCloudCache(cloudStateSnapshot());
   }finally{
     cloudSaving=false;
